@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Horae - 时光记忆插件 
  * 基于时间锚点的AI记忆增强系统
  * 
@@ -12629,6 +12629,7 @@ async function toggleSideplay(messageId, panelEl) {
 
     // 关系网络/场景记忆会从全量消息重建，需排除番外消息后立即回收
     horaeManager.rebuildRelationships();
+    horaeManager.rebuildStats();
     horaeManager.rebuildLocationMemory();
 
     // 向量索引同步：番外消息从索引移除；取消番外则补回索引
@@ -16702,6 +16703,7 @@ async function scanHistoryWithProgress() {
 
         horaeManager.rebuildTableData();
         horaeManager.rebuildRelationships();
+        horaeManager.rebuildStats();
         horaeManager.rebuildLocationMemory();
         horaeManager.rebuildRpgData();
 
@@ -20776,6 +20778,7 @@ async function onMessageReceived(messageId) {
             if (savedGlobal) _restoreGlobalMeta(message.horae_meta, savedGlobal);
             horaeManager.rebuildTableData();
             horaeManager.rebuildRelationships();
+            horaeManager.rebuildStats();
             horaeManager.rebuildLocationMemory();
             horaeManager.rebuildRpgData();
         }
@@ -20848,6 +20851,7 @@ async function onMessageDeleted(reportedChatLength = null) {
 
         horaeManager.rebuildTableData();
         horaeManager.rebuildRelationships();
+        horaeManager.rebuildStats();
         horaeManager.rebuildLocationMemory();
         horaeManager.rebuildRpgData();
 
@@ -20888,6 +20892,7 @@ function onMessageEdited(messageId) {
 
             horaeManager.rebuildTableData();
             horaeManager.rebuildRelationships();
+            horaeManager.rebuildStats();
             horaeManager.rebuildLocationMemory();
             horaeManager.rebuildRpgData();
             getContext().saveChat();
@@ -21432,6 +21437,8 @@ function _rebuildGlobalDataForCurrentChat() {
     if (!chat?.length) return;
 
     horaeManager.rebuildRelationships();
+
+    horaeManager.rebuildStats();
     horaeManager.rebuildLocationMemory();
     horaeManager.rebuildRpgData();
 
@@ -21665,6 +21672,7 @@ function onSwipePanel(messageId) {
 
             horaeManager.rebuildTableData();
             horaeManager.rebuildRelationships();
+            horaeManager.rebuildStats();
             horaeManager.rebuildLocationMemory();
             horaeManager.rebuildRpgData();
             getContext().saveChat();
