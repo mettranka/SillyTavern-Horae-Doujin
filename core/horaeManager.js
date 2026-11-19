@@ -1491,37 +1491,84 @@ class HoraeManager {
         return text;
     }
 
+    /**
+     * 归一化字段行（Lite 容错）：
+     * 容忍列表符、引用符、加粗/斜体/代码包裹、全角冒号、【time:…】写法。
+     * 只处理“行首字段名 + 分隔符”，不会动值里的冒号。
+     */
+    _normalizeFieldLine(line) {
+        let s = String(line || '').replace(/\u00a0/g, ' ').trim();
+        s = s.replace(/^[\s>*•·\-–—]+/, '');
+        s = s.replace(/^(\*\*|__|\*|_|`+)\s*/, '');
+        s = s.replace(/^([a-zA-Z][a-zA-Z_\-!]*)\s*(?:\*\*|__|\*|_|`+)?\s*[:：]\s*/, '$1:');
+        s = s.replace(/^([a-zA-Z][a-zA-Z_\-!]*):\s*(?:\*\*|__|\*|_|`+)?\s*/, '$1:');
+        s = s.replace(/^[【\[]\s*([a-zA-Z][a-zA-Z_\-!]*)\s*[:：]\s*/, '$1:');
+        return s;
+    }
+
+    /** 是否是模型抄回来的模板占位值（不是真实剧情数据） */
+    _isPlaceholderValue(value) {
+        const s = String(value || '').trim();
+        if (!s) return true;
+        if (/（必填）|\(required\)|必填/i.test(s)) return true;
+        return /^(日期|时间|日期\s*时间|地点|场景|氛围|角色名|角色|内容|物品名|事件|摘要|事件摘要|外观|外貌|性格|关系|持有者|精确位置|emoji|示例|数值|名\|)/i.test(s);
+    }
+
+    /** 统计一段文本里可识别的字段行数量（用于过滤模板占位块） */
+    _countFieldLines(text) {
+        let n = 0;
+        for (const raw of String(text || '').split('\n')) {
+            const line = this._normalizeFieldLine(raw);
+            const m = /^([a-zA-Z][a-zA-Z_\-!]*):(.*)$/.exec(line);
+            if (!m) continue;
+            if (!/^(time|timestamp|location|atmosphere|scene_desc|characters|costume|item!*|item-|event|affection|npc|agenda-?|rel|mood)$/.test(m[1])) continue;
+            if (this._isPlaceholderValue(m[2])) continue;
+            n++;
+        }
+        return n;
+    }
+
     /** 解析AI回复中的horae标签 */
     parseHoraeTag(message) {
         if (!message) return null;
 
         // 剥离 <think>/<thinking> 块，防止思维链内的 horae 标签污染解析
         message = message.replace(/<think(?:ing)?[\s>][\s\S]*?<\/think(?:ing)?>/gi, '');
-        
-        // 提取所有 <horae> 块；多块时优先选最靠后的有效块（正文末尾的才是真正输出）
-        let match = null;
+
+        // 提取所有 <horae> 块；优先合并“有实际字段内容”的块，过滤纯模板占位块
         const allHoraeMatches = [...message.matchAll(/<horae>([\s\S]*?)<\/horae>/gi)];
-        const horaeFieldPattern = /^(time|timestamp|location|atmosphere|scene_desc|characters|costume|item[!]*|item-|event|affection|npc|agenda|agenda-|rel|mood):/m;
-        if (allHoraeMatches.length > 1) {
-            match = [...allHoraeMatches].reverse().find(m => horaeFieldPattern.test(m[1]))
-                 || allHoraeMatches[allHoraeMatches.length - 1];
-        } else if (allHoraeMatches.length === 1) {
-            match = allHoraeMatches[0];
+        let content = '';
+        const usableBlocks = allHoraeMatches
+            .map(m => m[1].trim())
+            .filter(text => this._countFieldLines(text) >= 2);
+        if (usableBlocks.length > 0) {
+            content = usableBlocks.join('\n');
+        } else if (allHoraeMatches.length > 0) {
+            content = allHoraeMatches[allHoraeMatches.length - 1][1].trim();
+        } else {
+            // 容错：缺少闭合标签时，从 <horae> 一直解析到文末（或下一个标签）
+            const openIdx = message.search(/<horae>/i);
+            if (openIdx >= 0) {
+                const rest = message.slice(openIdx + '<horae>'.length);
+                const stop = rest.search(/<\/?horae(?:event|rpg|table)?[^>]*>/i);
+                content = (stop >= 0 ? rest.slice(0, stop) : rest).trim();
+            }
         }
-        if (!match) {
-            match = message.match(/<!--horae([\s\S]*?)-->/i);
+        if (!content) {
+            const commentMatch = message.match(/<!--horae([\s\S]*?)-->/i);
+            if (commentMatch) content = commentMatch[1].trim();
         }
-        
+        const match = content ? [null, content] : null;
+
         const allEventMatches = [...message.matchAll(/<horaeevent>([\s\S]*?)<\/horaeevent>/gi)];
         const eventMatch = allEventMatches.length > 1
             ? ([...allEventMatches].reverse().find(m => /^event:/m.test(m[1])) || allEventMatches[allEventMatches.length - 1])
             : allEventMatches[0] || null;
         const tableMatches = [...message.matchAll(/<horaetable[:：]\s*(.+?)>([\s\S]*?)<\/horaetable(?:[:：][^>]*)?>/gi)];
         const rpgMatches = [...message.matchAll(/<horaerpg>([\s\S]*?)<\/horaerpg>/gi)];
-        
+
         if (!match && !eventMatch && tableMatches.length === 0 && rpgMatches.length === 0) return null;
-        
-        const content = match ? match[1].trim() : '';
+
         const eventContent = eventMatch ? eventMatch[1].trim() : '';
         const lines = content.split('\n').concat(eventContent.split('\n'));
         
@@ -1541,8 +1588,17 @@ class HoraeManager {
         };
         
         for (const line of lines) {
-            const trimmedLine = line.trim();
+            const trimmedLine = this._normalizeFieldLine(line);
             if (!trimmedLine) continue;
+
+            // 模板占位行直接跳过，避免把模板里的“time:日期 时间”当成真实剧情日期
+            const sepIdx = trimmedLine.indexOf(':');
+            if (sepIdx > 0) {
+                const fieldName = trimmedLine.slice(0, sepIdx);
+                const fieldValue = trimmedLine.slice(sepIdx + 1);
+                if (/^(time|timestamp|location|atmosphere|scene_desc|characters|costume|item!*|item-|event|affection|npc|agenda-?|rel|mood)$/.test(fieldName)
+                    && this._isPlaceholderValue(fieldValue)) continue;
+            }
             
             // time:10/1 15:00 或 time:小镇历永夜2931年 2月1日(五) 20:30
             if (trimmedLine.startsWith('time:')) {
@@ -1808,6 +1864,27 @@ class HoraeManager {
             }
         }
 
+        // 字段识别计数：一个字段都没解析出来时返回 null，
+        // 让上层走宽松兜底，并避免“命中标签就算已解析”导致永久静默丢数据
+        const recognized = (result.timestamp.story_date ? 1 : 0)
+            + (result.scene.location ? 1 : 0)
+            + (result.scene.atmosphere ? 1 : 0)
+            + Object.keys(result.costumes).length
+            + Object.keys(result.items).length
+            + result.deletedItems.length
+            + result.events.length
+            + Object.keys(result.affection).length
+            + Object.keys(result.npcs).length
+            + Object.keys(result.mood).length
+            + result.agenda.length
+            + result.deletedAgenda.length
+            + (result.relationships?.length || 0);
+
+        if (recognized === 0 && tableMatches.length === 0 && rpgMatches.length === 0) {
+            return null;
+        }
+        result._recognized = recognized;
+
         return result;
     }
 
@@ -1821,7 +1898,13 @@ class HoraeManager {
         if (parsed.timestamp?.story_time) {
             meta.timestamp.story_time = parsed.timestamp.story_time;
         }
-        meta.timestamp.absolute = new Date().toISOString();
+        // 只有真正解析出内容才写入 absolute（“已解析”标记），否则保持未解析以便后续重试
+        const hasContent = (parsed._recognized || 0) > 0
+            || (parsed.tableUpdates?.length || 0) > 0
+            || !!parsed.rpg;
+        if (hasContent) {
+            meta.timestamp.absolute = new Date().toISOString();
+        }
         
         if (parsed.scene?.location) {
             meta.scene.location = parsed.scene.location;
@@ -4554,6 +4637,11 @@ class HoraeManager {
 
     /** 宽松正则解析（不需要标签包裹） */
     parseLooseFormat(message) {
+        // 兜底解析只扫描正文：剥离思维链与代码块，避免把推理过程当成状态写入
+        message = String(message || '')
+            .replace(/<think(?:ing)?[\s>][\s\S]*?<\/think(?:ing)?>/gi, '')
+            .replace(/```[\s\S]*?```/g, '');
+
         const result = {
             timestamp: {},
             costumes: {},
@@ -4569,19 +4657,24 @@ class HoraeManager {
 
         let hasAnyData = false;
 
+        // 行首锚定 + 容忍列表符/加粗，避免正文里随口一句“time:”被当成状态
+        const head = '^[ \\t]*(?:[-*•>]\\s*)?(?:\\*\\*|__)?';
+        const tail = '\\s*(?:\\*\\*|__)?\\s*$';
+        const mk = (name) => new RegExp(`${head}${name}[:：]\\s*(.+?)${tail}`, 'gim');
+
         const patterns = {
-            time: /time[:：]\s*(.+?)(?:\n|$)/gi,
-            location: /location[:：]\s*(.+?)(?:\n|$)/gi,
-            atmosphere: /atmosphere[:：]\s*(.+?)(?:\n|$)/gi,
-            characters: /characters[:：]\s*(.+?)(?:\n|$)/gi,
-            costume: /costume[:：]\s*(.+?)(?:\n|$)/gi,
-            item: /item(!{0,2})[:：]\s*(.+?)(?:\n|$)/gi,
-            itemDelete: /item-[:：]\s*(.+?)(?:\n|$)/gi,
-            event: /event[:：]\s*(.+?)(?:\n|$)/gi,
-            affection: /affection[:：]\s*(.+?)(?:\n|$)/gi,
-            npc: /npc[:：]\s*(.+?)(?:\n|$)/gi,
-            agendaDelete: /agenda-[:：]\s*(.+?)(?:\n|$)/gi,
-            agenda: /agenda[:：]\s*(.+?)(?:\n|$)/gi
+            time: mk('time'),
+            location: mk('location'),
+            atmosphere: mk('atmosphere'),
+            characters: mk('characters'),
+            costume: mk('costume'),
+            item: new RegExp(`${head}item(!{0,2})[:：]\\s*(.+?)${tail}`, 'gim'),
+            itemDelete: mk('item-'),
+            event: mk('event'),
+            affection: mk('affection'),
+            npc: mk('npc'),
+            agendaDelete: mk('agenda-'),
+            agenda: mk('agenda')
         };
 
         // time
@@ -4800,7 +4893,25 @@ class HoraeManager {
             }
         }
 
-        return hasAnyData ? result : null;
+        // 至少识别出 2 类字段才接受宽松解析结果，降低正文误命中
+        const kinds = [
+            result.timestamp.story_date,
+            result.scene.location,
+            result.scene.atmosphere,
+            Object.keys(result.costumes).length,
+            Object.keys(result.items).length,
+            result.deletedItems.length,
+            result.events.length,
+            Object.keys(result.affection).length,
+            Object.keys(result.npcs).length,
+            result.agenda.length,
+            result.deletedAgenda.length,
+            result.tableUpdates?.length || 0,
+        ].filter(Boolean).length;
+
+        if (!hasAnyData || kinds < 2) return null;
+        result._recognized = kinds;
+        return result;
     }
 }
 
