@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Horae - 时光记忆插件 
  * 基于时间锚点的AI记忆增强系统
  * 
@@ -974,6 +974,12 @@ function loadSettings() {
         changed = true;
     }
     if (_migrateAuxApiSettings(saved)) changed = true;
+    // Lite：RPG 模块已移除，强制关闭以避免残留设置触发已删除的 UI/解析逻辑
+    if (settings.rpgMode || settings.rpgDiceEnabled) {
+        settings.rpgMode = false;
+        settings.rpgDiceEnabled = false;
+        changed = true;
+    }
     if (_normalizeAutoSummarySettingsInPlace(saved) || _normalizePromptSettingsInPlace() || _normalizeVectorRecallPresetsInPlace() || _normalizeRpgSettingsInPlace()) changed = true;
     if (_migrateLegacyVectorSettings(settings)) changed = true;
     if (changed && !_pendingExternalSettings) saveSettings();
@@ -9906,7 +9912,6 @@ function refreshAllDisplays() {
     updateCharactersDisplay();
     updateItemsDisplay();
     updateLocationMemoryDisplay();
-    updateRpgDisplay();
     updateTokenCounter();
     refreshHoraePorts();
 }

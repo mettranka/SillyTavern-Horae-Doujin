@@ -35,7 +35,6 @@
                 <i class="fa-solid fa-map-location-dot"></i>
                 <span data-i18n="tabs.locations">场景</span>
             </button>
-            <button class="horae-tab" data-tab="rpg" id="horae-tab-btn-rpg" style="display:none;">
                 <i class="fa-solid fa-shield-halved"></i>
                 <span data-i18n="tabs.rpg">RPG</span>
             </button>
@@ -331,112 +330,6 @@
             </div>
 
             <!-- RPG 页 -->
-            <div id="horae-tab-rpg" class="horae-tab-content">
-                <!-- 属性条配置 -->
-                <div class="horae-rpg-config-section" id="horae-rpg-bar-config-area">
-                    <div class="horae-rpg-section-head">
-                        <span data-i18n="rpg.barConfig">属性条配置</span>
-                        <button id="horae-rpg-bar-reset" class="horae-rpg-btn-sm" data-i18n-title="tooltip.restoreDefault" title=""><i class="fa-solid fa-rotate-left"></i></button>
-                        <button id="horae-rpg-bar-clean" class="horae-rpg-btn-sm" data-i18n-title="tooltip.cleanStale" title=""><i class="fa-solid fa-broom"></i></button>
-                        <button id="horae-rpg-purge-orphan" class="horae-rpg-btn-sm" data-i18n-title="tooltip.purgeOrphanRpg" title=""><i class="fa-solid fa-user-slash"></i></button>
-                        <button id="horae-rpg-bar-export" class="horae-rpg-btn-sm" data-i18n-title="tooltip.exportConfig" title=""><i class="fa-solid fa-download"></i></button>
-                        <button id="horae-rpg-bar-import" class="horae-rpg-btn-sm" data-i18n-title="tooltip.importConfig" title=""><i class="fa-solid fa-upload"></i></button>
-                        <button id="horae-rpg-add-bar" class="horae-rpg-btn-sm" data-i18n-title="tooltip.addBar" title=""><i class="fa-solid fa-plus"></i></button>
-                    </div>
-                    <div id="horae-rpg-bar-config-list"></div>
-                    <input type="file" id="horae-rpg-bar-import-file" accept=".json" style="display:none;" />
-                </div>
-                <!-- 属性面板配置 -->
-                <div class="horae-rpg-config-section" id="horae-rpg-attr-config-area">
-                    <div class="horae-rpg-section-head">
-                        <span data-i18n="rpg.attrConfig">属性面板配置</span>
-                        <button id="horae-rpg-attr-reset" class="horae-rpg-btn-sm" data-i18n-title="tooltip.restoreDefault" title=""><i class="fa-solid fa-rotate-left"></i></button>
-                        <button id="horae-rpg-attr-export" class="horae-rpg-btn-sm" data-i18n-title="tooltip.exportConfig" title=""><i class="fa-solid fa-download"></i></button>
-                        <button id="horae-rpg-attr-import" class="horae-rpg-btn-sm" data-i18n-title="tooltip.importConfig" title=""><i class="fa-solid fa-upload"></i></button>
-                        <button id="horae-rpg-attr-view-toggle" class="horae-rpg-btn-sm" data-i18n-title="tooltip.toggleGraphText" title=""><i class="fa-solid fa-chart-pie"></i></button>
-                        <button id="horae-rpg-add-attr" class="horae-rpg-btn-sm" data-i18n-title="tooltip.addAttribute" title=""><i class="fa-solid fa-plus"></i></button>
-                    </div>
-                    <div id="horae-rpg-attr-config-list"></div>
-                    <input type="file" id="horae-rpg-attr-import-file" accept=".json" style="display:none;" />
-                </div>
-                <!-- 在场角色属性条 -->
-                <div id="horae-rpg-bars-section"></div>
-                <!-- 角色卡片区（角色卡折叠模式） -->
-                <div id="horae-rpg-char-cards"></div>
-                <!-- 角色属性手动编辑 -->
-                <div class="horae-rpg-manual-section">
-                    <div class="horae-rpg-section-head">
-                        <span data-i18n="rpg.charAttributes">角色属性</span>
-                        <button id="horae-rpg-add-charattr" class="horae-rpg-btn-sm" data-i18n-title="tooltip.addEditCharAttr" title=""><i class="fa-solid fa-plus"></i></button>
-                    </div>
-                    <div id="horae-rpg-charattr-form" style="display:none;"></div>
-                </div>
-                <!-- 技能列表 -->
-                <div class="horae-rpg-skills-area">
-                    <div class="horae-rpg-section-head">
-                        <span data-i18n="rpg.skills">技能列表</span>
-                        <button id="horae-rpg-add-skill" class="horae-rpg-btn-sm" data-i18n-title="tooltip.addSkill" title=""><i class="fa-solid fa-plus"></i></button>
-                    </div>
-                    <div id="horae-rpg-skill-form" style="display:none;"></div>
-                    <div id="horae-rpg-skills-section"></div>
-                </div>
-                <!-- 装备栏 -->
-                <div class="horae-rpg-equipment-area" id="horae-rpg-equipment-area" style="display:none;">
-                    <div class="horae-rpg-section-head">
-                        <span data-i18n="rpg.equipment">装备</span>
-                        <button id="horae-rpg-eq-preset" class="horae-rpg-btn-sm" data-i18n-title="tooltip.manageTemplates" title=""><i class="fa-solid fa-shapes"></i></button>
-                        <button id="horae-rpg-eq-export" class="horae-rpg-btn-sm" data-i18n-title="tooltip.exportEquipConfig" title=""><i class="fa-solid fa-download"></i></button>
-                        <button id="horae-rpg-eq-import" class="horae-rpg-btn-sm" data-i18n-title="tooltip.importEquipConfig" title=""><i class="fa-solid fa-upload"></i></button>
-                        <button id="horae-rpg-eq-lock" class="horae-rpg-btn-sm" data-i18n-title="tooltip.lockUnlock" title=""><i class="fa-solid fa-lock"></i></button>
-                    </div>
-                    <input type="file" id="horae-rpg-eq-import-file" accept=".json" style="display:none;" />
-                    <div id="horae-rpg-eq-values-section"></div>
-                </div>
-                <!-- 声望系统 -->
-                <div class="horae-rpg-reputation-area" id="horae-rpg-reputation-area" style="display:none;">
-                    <div class="horae-rpg-section-head">
-                        <span data-i18n="rpg.reputationConfig">声望配置</span>
-                        <button id="horae-rpg-rep-export" class="horae-rpg-btn-sm" data-i18n-title="tooltip.exportRepConfig" title=""><i class="fa-solid fa-download"></i></button>
-                        <button id="horae-rpg-rep-import" class="horae-rpg-btn-sm" data-i18n-title="tooltip.importRepConfig" title=""><i class="fa-solid fa-upload"></i></button>
-                        <button id="horae-rpg-rep-add" class="horae-rpg-btn-sm" data-i18n-title="tooltip.addCategory" title=""><i class="fa-solid fa-plus"></i></button>
-                    </div>
-                    <input type="file" id="horae-rpg-rep-import-file" accept=".json" style="display:none;" />
-                    <div id="horae-rpg-rep-config-list"></div>
-                    <div id="horae-rpg-rep-values-section"></div>
-                </div>
-                <!-- 等级系统 -->
-                <div class="horae-rpg-level-area" id="horae-rpg-level-area" style="display:none;">
-                    <div class="horae-rpg-section-head">
-                        <span data-i18n="rpg.levelXp">等级 / 经验值</span>
-                    </div>
-                    <div id="horae-rpg-level-values-section"></div>
-                </div>
-                <!-- 货币系统 -->
-                <div class="horae-rpg-currency-area" id="horae-rpg-currency-area" style="display:none;">
-                    <div class="horae-rpg-section-head">
-                        <span data-i18n="rpg.currencyConfig">货币配置</span>
-                        <button id="horae-rpg-cur-export" class="horae-rpg-btn-sm" data-i18n-title="tooltip.exportCurConfig" title=""><i class="fa-solid fa-download"></i></button>
-                        <button id="horae-rpg-cur-import" class="horae-rpg-btn-sm" data-i18n-title="tooltip.importCurConfig" title=""><i class="fa-solid fa-upload"></i></button>
-                        <button id="horae-rpg-cur-add" class="horae-rpg-btn-sm" data-i18n-title="tooltip.addDenom" title=""><i class="fa-solid fa-plus"></i></button>
-                    </div>
-                    <input type="file" id="horae-rpg-cur-import-file" accept=".json" style="display:none;" />
-                    <div id="horae-rpg-cur-denom-list"></div>
-                    <div id="horae-rpg-cur-values-section"></div>
-                </div>
-                <!-- 据点系统 -->
-                <div class="horae-rpg-stronghold-area" id="horae-rpg-stronghold-area" style="display:none;">
-                    <div class="horae-rpg-section-head">
-                        <span data-i18n="rpg.stronghold">据点 / 基地</span>
-                        <button id="horae-rpg-sh-add" class="horae-rpg-btn-sm" data-i18n-title="tooltip.addStronghold" title=""><i class="fa-solid fa-plus"></i></button>
-                        <button id="horae-rpg-sh-export" class="horae-rpg-btn-sm" data-i18n-title="tooltip.exportStronghold" title=""><i class="fa-solid fa-download"></i></button>
-                        <button id="horae-rpg-sh-import" class="horae-rpg-btn-sm" data-i18n-title="tooltip.importStronghold" title=""><i class="fa-solid fa-upload"></i></button>
-                    </div>
-                    <input type="file" id="horae-rpg-sh-import-file" accept=".json" style="display:none;" />
-                    <div id="horae-rpg-sh-tree"></div>
-                </div>
-            </div>
-            
-            <!-- 设置页 -->
             <div id="horae-tab-settings" class="horae-tab-content">
                 <div class="horae-settings-section" style="margin-bottom:12px;">
                     <div class="horae-section-header" data-i18n="settings.configProfile">
@@ -950,92 +843,6 @@
                             情绪追踪
                         </label>
                         <span class="horae-setting-sub-hint" data-i18n="settings.sendMoodHint">追踪在场角色的情绪/心理状态变化，帮助AI保持角色情绪连贯性。AI仅在情绪明显变化时输出。</span>
-                    </div>
-                    <div class="horae-setting-item">
-                        <label data-i18n="settings.rpgMode">
-                            <input type="checkbox" id="horae-setting-rpg-mode">
-                            RPG 模式
-                        </label>
-                        <span class="horae-setting-sub-hint" data-i18n="settings.rpgModeHint">启用后，AI 会在 &lt;horaerpg&gt; 标签中输出角色属性条（HP/MP/SP）和技能变化。关闭时不注入提示词、不消耗 Token。</span>
-                        <div id="horae-rpg-sub-options" style="display:none; margin-top:6px; padding-left:18px;">
-                            <label style="display:block;margin-bottom:8px;padding:4px 8px;background:rgba(139,92,246,0.1);border-radius:6px;border:1px solid rgba(139,92,246,0.25);">
-                                <input type="checkbox" id="horae-setting-rpg-user-only">
-                                <strong data-i18n="rpg.userOnlyMode">仅限主角模式</strong>
-                                <span data-i18n="rpg.userOnlyHint" style="font-size:0.85em;opacity:0.8;">— 一键切换：所有RPG模块只追踪USER（也可单独设置各模块）</span>
-                            </label>
-                            <label style="display:block;margin-bottom:8px;padding:4px 8px;background:rgba(59,130,246,0.08);border-radius:6px;border:1px solid rgba(59,130,246,0.2);">
-                                <input type="checkbox" id="horae-setting-rpg-strict-present">
-                                <strong data-i18n="rpg.strictPresentMode">严格在场过滤</strong>
-                                <span data-i18n="rpg.strictPresentHint" style="font-size:0.85em;opacity:0.8;">— 无 characters_present 时不发送 RPG 数据</span>
-                            </label>
-                            <label data-i18n="settings.rpgBars" style="display:block;margin-bottom:4px;">
-                                <input type="checkbox" id="horae-setting-rpg-bars" checked>
-                                发送属性条（HP/MP/SP/状态异常）
-                            </label>
-                            <label class="horae-rpg-sub-toggle" data-i18n="rpg.userOnlySub" style="display:none;margin-bottom:4px;margin-left:22px;font-size:0.9em;">
-                                <input type="checkbox" id="horae-setting-rpg-bars-uo">
-                                ↳ 仅限主角
-                            </label>
-                            <label data-i18n="settings.rpgAttrs" style="display:block;margin-bottom:4px;">
-                                <input type="checkbox" id="horae-setting-rpg-attrs" checked>
-                                发送属性面板（多维属性）
-                            </label>
-                            <label class="horae-rpg-sub-toggle" data-i18n="rpg.userOnlySub" style="display:none;margin-bottom:4px;margin-left:22px;font-size:0.9em;">
-                                <input type="checkbox" id="horae-setting-rpg-attrs-uo">
-                                ↳ 仅限主角
-                            </label>
-                            <label data-i18n="settings.rpgSkills" style="display:block;margin-bottom:4px;">
-                                <input type="checkbox" id="horae-setting-rpg-skills" checked>
-                                发送技能列表
-                            </label>
-                            <label class="horae-rpg-sub-toggle" data-i18n="rpg.userOnlySub" style="display:none;margin-bottom:4px;margin-left:22px;font-size:0.9em;">
-                                <input type="checkbox" id="horae-setting-rpg-skills-uo">
-                                ↳ 仅限主角
-                            </label>
-                            <label data-i18n="settings.rpgReputation" style="display:block;margin-bottom:4px;">
-                                <input type="checkbox" id="horae-setting-rpg-reputation">
-                                声望系统（自定义势力声望追踪）
-                            </label>
-                            <label class="horae-rpg-sub-toggle" data-i18n="rpg.userOnlySub" style="display:none;margin-bottom:4px;margin-left:22px;font-size:0.9em;">
-                                <input type="checkbox" id="horae-setting-rpg-reputation-uo">
-                                ↳ 仅限主角
-                            </label>
-                            <label data-i18n="settings.rpgEquipment" style="display:block;margin-bottom:4px;">
-                                <input type="checkbox" id="horae-setting-rpg-equipment">
-                                装备栏（格位、属性值追踪）
-                            </label>
-                            <label class="horae-rpg-sub-toggle" data-i18n="rpg.userOnlySub" style="display:none;margin-bottom:4px;margin-left:22px;font-size:0.9em;">
-                                <input type="checkbox" id="horae-setting-rpg-equipment-uo">
-                                ↳ 仅限主角
-                            </label>
-                            <label data-i18n="settings.rpgLevel" style="display:block;margin-bottom:4px;">
-                                <input type="checkbox" id="horae-setting-rpg-level">
-                                等级 / 经验值
-                            </label>
-                            <label class="horae-rpg-sub-toggle" data-i18n="rpg.userOnlySub" style="display:none;margin-bottom:4px;margin-left:22px;font-size:0.9em;">
-                                <input type="checkbox" id="horae-setting-rpg-level-uo">
-                                ↳ 仅限主角
-                            </label>
-                            <label data-i18n="settings.rpgCurrency" style="display:block;margin-bottom:4px;">
-                                <input type="checkbox" id="horae-setting-rpg-currency">
-                                货币系统（自定义币种与兑换比率）
-                            </label>
-                            <label class="horae-rpg-sub-toggle" data-i18n="rpg.userOnlySub" style="display:none;margin-bottom:4px;margin-left:22px;font-size:0.9em;">
-                                <input type="checkbox" id="horae-setting-rpg-currency-uo">
-                                ↳ 仅限主角
-                            </label>
-                            <label data-i18n="settings.rpgStronghold" style="display:block;margin-bottom:4px;">
-                                <input type="checkbox" id="horae-setting-rpg-stronghold">
-                                据点系统（据点/基地/领地经营）
-                            </label>
-                            <label data-i18n="settings.rpgDice" style="display:block;">
-                                <input type="checkbox" id="horae-setting-rpg-dice">
-                                骰子面板（掷骰注入聊天栏）
-                                <button id="horae-dice-reset-pos" class="horae-icon-btn small" data-i18n-title="tooltip.resetDicePos" title="" style="margin-left:6px;vertical-align:middle;">
-                                    <i class="fa-solid fa-location-crosshairs"></i>
-                                </button>
-                            </label>
-                        </div>
                     </div>
                     <div class="horae-setting-item" style="border-top: 1px solid var(--horae-border); padding-top: 8px; margin-top: 4px;">
                         <label data-i18n="settings.antiParaphrase">
@@ -1647,18 +1454,6 @@
                             </div>
                         </div>
 
-                        <div id="horae-rpg-prompt-group" class="horae-prompt-editor-group" style="margin-top: 12px; display: none;">
-                            <div class="horae-prompt-editor-header">
-                                <span data-i18n="prompts.rpgPrompt">RPG 模式提示词</span>
-                                <button id="horae-btn-reset-rpg-prompt" class="horae-btn-reset-prompt" data-i18n="common.restoreDefault" data-i18n-title="tooltip.restoreDefault" title="">
-                                    <i class="fa-solid fa-rotate-left"></i> 恢复默认
-                                </button>
-                            </div>
-                            <textarea id="horae-custom-rpg-prompt" class="horae-prompt-textarea" rows="8" placeholder="留空使用默认提示词..."></textarea>
-                            <div class="horae-prompt-char-count">
-                                <span id="horae-rpg-prompt-count">0</span> 字符
-                            </div>
-                        </div>
                     </div>
                 </div>
                 
