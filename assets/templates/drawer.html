@@ -35,8 +35,13 @@
                 <i class="fa-solid fa-map-location-dot"></i>
                 <span data-i18n="tabs.locations">场景</span>
             </button>
-                <i class="fa-solid fa-shield-halved"></i>
-                <span data-i18n="tabs.rpg">RPG</span>
+            <button class="horae-tab" data-tab="canon" id="horae-tab-btn-canon" style="display:none;">
+                <i class="fa-solid fa-book-skewer"></i>
+                <span data-i18n="tabs.canon">同人</span>
+            </button>
+            <button class="horae-tab" data-tab="stats" id="horae-tab-btn-stats" style="display:none;">
+                <i class="fa-solid fa-chart-simple"></i>
+                <span data-i18n="tabs.stats">数值</span>
             </button>
             <button class="horae-tab" data-tab="settings">
                 <i class="fa-solid fa-gear"></i>
@@ -329,7 +334,47 @@
                 </div>
             </div>
 
-            <!-- RPG 页 -->
+            <!-- 同人差分页 -->
+            <div id="horae-tab-canon" class="horae-tab-content">
+                <div class="horae-section-header">
+                    <i class="fa-solid fa-book-skewer"></i>
+                    同人差分
+                </div>
+                <div class="horae-hint">记录「原作设定 → 本作现状」。条目会随剧情注入，也可以整体关闭。</div>
+                <div class="horae-canon-toolbar">
+                    <input type="text" id="horae-canon-work" class="horae-text-input" placeholder="原作名（可选）">
+                    <button id="horae-canon-add" class="horae-small-btn">新增差异</button>
+                    <button id="horae-canon-export" class="horae-small-btn">导出</button>
+                    <button id="horae-canon-import" class="horae-small-btn">导入</button>
+                    <input type="file" id="horae-canon-import-file" accept=".json" style="display:none;">
+                </div>
+                <div id="horae-canon-list"></div>
+            </div>
+
+            <!-- 数值页 -->
+            <div id="horae-tab-stats" class="horae-tab-content">
+                <div class="horae-section-header">
+                    <i class="fa-solid fa-chart-simple"></i>
+                    数值
+                </div>
+                <div class="horae-hint">只记录纯数值（积分、能量、声望、金钱等），不记录角色好感度。AI 只能更新你在这里定义的键。</div>
+                <div class="horae-stats-toolbar">
+                    <input type="text" id="horae-stat-new-key" class="horae-text-input" placeholder="键名，如 积分">
+                    <input type="text" id="horae-stat-new-label" class="horae-text-input" placeholder="显示名（可选）">
+                    <input type="number" id="horae-stat-new-initial" class="horae-num-input" placeholder="初始值">
+                    <input type="number" id="horae-stat-new-max" class="horae-num-input" placeholder="上限（可选）">
+                    <input type="text" id="horae-stat-new-emoji" class="horae-emoji-input" placeholder="图标">
+                    <button id="horae-stat-add" class="horae-small-btn">添加</button>
+                </div>
+                <div id="horae-stats-list"></div>
+                <div class="horae-section-header" style="margin-top:12px;">
+                    <i class="fa-solid fa-clock-rotate-left"></i>
+                    最近变更
+                </div>
+                <div id="horae-stats-log"></div>
+            </div>
+
+            <!-- 设置页 -->
             <div id="horae-tab-settings" class="horae-tab-content">
                 <div class="horae-settings-section" style="margin-bottom:12px;">
                     <div class="horae-section-header" data-i18n="settings.configProfile">
@@ -843,6 +888,38 @@
                             情绪追踪
                         </label>
                         <span class="horae-setting-sub-hint" data-i18n="settings.sendMoodHint">追踪在场角色的情绪/心理状态变化，帮助AI保持角色情绪连贯性。AI仅在情绪明显变化时输出。</span>
+                    </div>
+                    <div class="horae-setting-item">
+                        <label>
+                            <input type="checkbox" id="horae-setting-canon-enabled">
+                            同人差分
+                        </label>
+                        <span class="horae-setting-sub-hint">开启后出现「同人」页：记录原作设定与本作现状的差异，只注入相关条目。没有同人内容时请保持关闭。</span>
+                    </div>
+                    <div class="horae-setting-item">
+                        <label>
+                            <input type="checkbox" id="horae-setting-stats-enabled">
+                            数值面板
+                        </label>
+                        <span class="horae-setting-sub-hint">开启后出现「数值」页：只记录纯数值（积分/能量/声望/金钱），不含好感度。AI 只能更新已定义的键。</span>
+                    </div>
+                    <div class="horae-setting-item" style="border-top: 1px solid var(--horae-border); padding-top: 8px; margin-top: 4px;">
+                        <label>
+                            Lite 注入上限
+                        </label>
+                        <div class="horae-inline-row">
+                            <input type="number" id="horae-lite-max-chars" class="horae-num-input" min="600" max="20000" step="100">
+                            <span class="horae-setting-sub-hint">字符；摘要优先，超出后先砍待办/NPC/物品/旧事件</span>
+                        </div>
+                    </div>
+                    <div class="horae-setting-item">
+                        <label>
+                            物品清理阈值
+                        </label>
+                        <div class="horae-inline-row">
+                            <input type="number" id="horae-lite-stale-turns" class="horae-num-input" min="5" max="500" step="5">
+                            <span class="horae-setting-sub-hint">回合；超过该回合数未变更且近期未提及的普通物品会被清理（重要物品保留）</span>
+                        </div>
                     </div>
                     <div class="horae-setting-item" style="border-top: 1px solid var(--horae-border); padding-top: 8px; margin-top: 4px;">
                         <label data-i18n="settings.antiParaphrase">

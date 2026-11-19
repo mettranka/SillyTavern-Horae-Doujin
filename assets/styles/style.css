@@ -8677,3 +8677,81 @@ body .horae-context-menu {
         width: 95% !important;
     }
 }
+
+/* ===== Lite: 同人差分 / 数值面板 ===== */
+.horae-hint {
+    font-size: 12px;
+    opacity: 0.75;
+    line-height: 1.5;
+    margin: 4px 0 10px;
+}
+.horae-inline-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 4px;
+    flex-wrap: wrap;
+}
+.horae-text-input,
+.horae-num-input,
+.horae-emoji-input {
+    padding: 4px 8px;
+    border: 1px solid var(--horae-border);
+    border-radius: var(--horae-radius-sm);
+    background: var(--horae-bg);
+    color: var(--horae-text);
+    font-size: 12px;
+}
+.horae-text-input { min-width: 120px; flex: 1 1 120px; }
+.horae-num-input { width: 92px; }
+.horae-emoji-input { width: 48px; text-align: center; }
+.horae-small-btn {
+    padding: 5px 10px;
+    border: 1px solid var(--horae-border);
+    border-radius: var(--horae-radius-sm);
+    background: var(--horae-bg-secondary);
+    color: var(--horae-text);
+    font-size: 12px;
+    cursor: pointer;
+}
+.horae-small-btn:hover { background: var(--horae-bg-hover); }
+.horae-canon-toolbar,
+.horae-stats-toolbar {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    align-items: center;
+    margin-bottom: 10px;
+}
+.horae-canon-row {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    padding: 6px 0;
+    border-bottom: 1px dashed var(--horae-border);
+    flex-wrap: wrap;
+}
+.horae-canon-row .horae-canon-cat { flex: 0 0 80px; }
+.horae-canon-row .horae-canon-canon,
+.horae-canon-row .horae-canon-here { flex: 1 1 140px; }
+.horae-canon-arrow { opacity: 0.6; }
+.horae-canon-enabled { display: flex; align-items: center; gap: 3px; font-size: 11px; opacity: 0.85; }
+.horae-stat-row {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    padding: 6px 0;
+    border-bottom: 1px dashed var(--horae-border);
+    flex-wrap: wrap;
+}
+.horae-stat-value {
+    font-weight: 600;
+    min-width: 48px;
+    text-align: right;
+    color: var(--horae-accent);
+}
+.horae-stat-log-row {
+    font-size: 11px;
+    opacity: 0.8;
+    padding: 2px 0;
+}

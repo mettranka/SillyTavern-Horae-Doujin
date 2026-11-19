@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Horae - 时光记忆插件 
  * 基于时间锚点的AI记忆增强系统
  * 
@@ -268,6 +268,9 @@ const DEFAULT_SETTINGS = {
         timelineNormalLimit: 5,
         skipAntiParaphrase: true,
     },
+    // Lite 可选模块
+    canonEnabled: false,   // 同人差分：记录「原作设定 vs 本作现状」
+    statsEnabled: false,   // 数值面板：只记录数值（积分/能量/声望…），不含好感度
     // Lite 自动清理：重要物品保留，长期未变更的普通物品从聚合/注入中移除
     liteCleanup: {
         enabled: true,
@@ -9903,6 +9906,288 @@ async function _runLiteCleanup(force = false) {
     }
 }
 
+// ============================================
+// Lite：同人差分 / 数值面板
+// ============================================
+
+let _liteSaveTimer = null;
+function _saveChatSoon() {
+    if (_liteSaveTimer) return;
+    _liteSaveTimer = setTimeout(() => {
+        _liteSaveTimer = null;
+        try { getContext().saveChat?.(); } catch (err) { console.warn('[Horae Lite] 保存失败:', err); }
+    }, 800);
+}
+
+function _downloadJson(obj, filename) {
+    const blob = new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+function updateLiteTabVisibility() {
+    const active = $('.horae-tab.active').data('tab');
+    $('#horae-tab-btn-canon').toggle(!!settings.canonEnabled);
+    $('#horae-tab-btn-stats').toggle(!!settings.statsEnabled);
+    if ((active === 'canon' && !settings.canonEnabled) || (active === 'stats' && !settings.statsEnabled)) {
+        $('.horae-tab[data-tab="status"]').trigger('click');
+    }
+}
+
+function renderCanonTab() {
+    const listEl = document.getElementById('horae-canon-list');
+    if (!listEl) return;
+    const diff = horaeManager.getCanonDiff();
+    const workEl = document.getElementById('horae-canon-work');
+    if (workEl && document.activeElement !== workEl) workEl.value = diff.work || '';
+
+    const entries = diff.entries || [];
+    if (entries.length === 0) {
+        listEl.innerHTML = `<div class="horae-empty-state">
+            <i class="fa-solid fa-book"></i>
+            <span>还没有记录差异。点「新增差异」手动填写，或让 AI 在回复里输出 canon: 行。</span>
+        </div>`;
+        return;
+    }
+    listEl.innerHTML = entries.map((e, i) => `
+        <div class="horae-canon-row" data-index="${i}">
+            <input type="text" class="horae-text-input horae-canon-cat" value="${escapeHtml(e.category || '')}" placeholder="分类">
+            <input type="text" class="horae-text-input horae-canon-canon" value="${escapeHtml(e.canon || '')}" placeholder="原作设定">
+            <span class="horae-canon-arrow">→</span>
+            <input type="text" class="horae-text-input horae-canon-here" value="${escapeHtml(e.here || '')}" placeholder="本作现状">
+            <label class="horae-canon-enabled"><input type="checkbox" ${e.enabled !== false ? 'checked' : ''}>启用</label>
+            <button class="horae-icon-btn horae-canon-del" title="删除"><i class="fa-solid fa-trash-can"></i></button>
+        </div>`).join('');
+}
+
+function renderStatsTab() {
+    const listEl = document.getElementById('horae-stats-list');
+    if (!listEl) return;
+    const stats = horaeManager.getStatsState();
+    const defs = stats.defs || [];
+    if (defs.length === 0) {
+        listEl.innerHTML = `<div class="horae-empty-state">
+            <i class="fa-solid fa-chart-simple"></i>
+            <span>还没有数值键。先在上方添加，例如「积分」「能量」，AI 之后只会更新这些键。</span>
+        </div>`;
+    } else {
+        listEl.innerHTML = defs.map((def, i) => {
+            const v = stats.values[def.key];
+            const value = Number.isFinite(Number(v)) ? Number(v) : (Number.isFinite(Number(def.initial)) ? Number(def.initial) : 0);
+            return `<div class="horae-stat-row" data-index="${i}">
+                <span class="horae-stat-key">${escapeHtml(def.emoji || '')}${escapeHtml(def.label || def.key)}</span>
+                <input type="number" class="horae-num-input horae-stat-value-input" value="${value}" step="any">
+                <input type="number" class="horae-num-input horae-stat-max" value="${Number.isFinite(Number(def.max)) ? def.max : ''}" placeholder="上限">
+                <input type="text" class="horae-emoji-input horae-stat-emoji" value="${escapeHtml(def.emoji || '')}" placeholder="图标">
+                <button class="horae-small-btn horae-stat-reset">归零</button>
+                <button class="horae-icon-btn horae-stat-del" title="删除"><i class="fa-solid fa-trash-can"></i></button>
+            </div>`;
+        }).join('');
+    }
+
+    const logEl = document.getElementById('horae-stats-log');
+    if (!logEl) return;
+    const log = (stats.log || []).slice(-12).reverse();
+    if (log.length === 0) {
+        logEl.innerHTML = `<div class="horae-hint">暂无变更。</div>`;
+        return;
+    }
+    logEl.innerHTML = log.map(item => {
+        const time = item.at ? new Date(item.at).toLocaleTimeString() : '';
+        const turn = Number.isInteger(item.turn) ? `#${item.turn}` : '';
+        return `<div class="horae-stat-log-row">${turn} ${escapeHtml(item.key)}: ${item.from} → ${item.to} <span style="opacity:.5">${time}</span></div>`;
+    }).join('');
+}
+
+function initLitePanels() {
+    // ── 设置开关 ──
+    $('#horae-setting-canon-enabled').prop('checked', !!settings.canonEnabled).on('change', async function () {
+        settings.canonEnabled = this.checked;
+        saveSettings();
+        updateLiteTabVisibility();
+        renderCanonTab();
+        if (settings.canonEnabled) {
+            await getContext().saveChat?.();
+            showToast('同人差分已开启（新增条目会随剧情注入）', 'info');
+        }
+    });
+    $('#horae-setting-stats-enabled').prop('checked', !!settings.statsEnabled).on('change', async function () {
+        settings.statsEnabled = this.checked;
+        saveSettings();
+        updateLiteTabVisibility();
+        renderStatsTab();
+        if (settings.statsEnabled) {
+            await getContext().saveChat?.();
+            showToast('数值面板已开启（AI 只能更新你定义的键）', 'info');
+        }
+    });
+    if (settings.liteInject) {
+        $('#horae-lite-max-chars').val(settings.liteInject.maxChars ?? 4200);
+        $('#horae-lite-stale-turns').val(settings.liteCleanup?.staleTurns ?? 30);
+    }
+    $('#horae-lite-max-chars').on('change', function () {
+        const n = Math.max(600, parseInt(this.value, 10) || 4200);
+        settings.liteInject = settings.liteInject || {};
+        settings.liteInject.maxChars = n;
+        this.value = n;
+        saveSettings();
+    });
+    $('#horae-lite-stale-turns').on('change', function () {
+        const n = Math.max(5, parseInt(this.value, 10) || 30);
+        settings.liteCleanup = settings.liteCleanup || {};
+        settings.liteCleanup.staleTurns = n;
+        this.value = n;
+        saveSettings();
+    });
+
+    // ── 同人页 ──
+    $('#horae-canon-work').on('change', function () {
+        const diff = horaeManager.getCanonDiff();
+        diff.work = this.value.trim();
+        _saveChatSoon();
+    });
+    $('#horae-canon-add').on('click', () => {
+        const diff = horaeManager.getCanonDiff();
+        diff.entries = diff.entries || [];
+        diff.entries.push({
+            id: `cd_${Date.now()}`,
+            category: '设定',
+            canon: '',
+            here: '',
+            enabled: true,
+            createdAt: Date.now(),
+        });
+        renderCanonTab();
+        _saveChatSoon();
+    });
+    $('#horae-canon-list')
+        .on('input', '.horae-canon-row input[type="text"]', function () {
+            const row = $(this).closest('.horae-canon-row');
+            const entry = horaeManager.getCanonDiff().entries?.[Number(row.data('index'))];
+            if (!entry) return;
+            if ($(this).hasClass('horae-canon-cat')) entry.category = this.value;
+            else if ($(this).hasClass('horae-canon-canon')) entry.canon = this.value;
+            else if ($(this).hasClass('horae-canon-here')) entry.here = this.value;
+            _saveChatSoon();
+        })
+        .on('change', '.horae-canon-enabled input', function () {
+            const row = $(this).closest('.horae-canon-row');
+            const entry = horaeManager.getCanonDiff().entries?.[Number(row.data('index'))];
+            if (!entry) return;
+            entry.enabled = this.checked;
+            _saveChatSoon();
+        })
+        .on('click', '.horae-canon-del', function () {
+            const row = $(this).closest('.horae-canon-row');
+            const diff = horaeManager.getCanonDiff();
+            diff.entries?.splice(Number(row.data('index')), 1);
+            renderCanonTab();
+            _saveChatSoon();
+        });
+    $('#horae-canon-export').on('click', () => {
+        const diff = horaeManager.getCanonDiff();
+        _downloadJson({ work: diff.work || '', entries: diff.entries || [] }, 'horae-canon.json');
+    });
+    $('#horae-canon-import').on('click', () => document.getElementById('horae-canon-import-file')?.click());
+    $('#horae-canon-import-file').on('change', async function () {
+        const file = this.files?.[0];
+        this.value = '';
+        if (!file) return;
+        try {
+            const data = JSON.parse(await file.text());
+            const diff = horaeManager.getCanonDiff();
+            diff.work = String(data.work || '');
+            diff.entries = Array.isArray(data.entries) ? data.entries : [];
+            renderCanonTab();
+            await getContext().saveChat?.();
+            showToast(`已导入 ${diff.entries.length} 条同人差异`, 'success');
+        } catch (err) {
+            showToast('导入失败：不是有效的 JSON', 'error');
+        }
+    });
+
+    // ── 数值页 ──
+    $('#horae-stat-add').on('click', async () => {
+        const key = String($('#horae-stat-new-key').val() || '').trim();
+        if (!key) return showToast('请先填写键名', 'warning');
+        const stats = horaeManager.getStatsState();
+        if (stats.defs.some(d => d.key === key)) return showToast('该键已存在', 'warning');
+        const initialRaw = $('#horae-stat-new-initial').val();
+        const maxRaw = $('#horae-stat-new-max').val();
+        stats.defs.push({
+            key,
+            label: String($('#horae-stat-new-label').val() || '').trim() || key,
+            initial: Number.isFinite(Number(initialRaw)) && initialRaw !== '' ? Number(initialRaw) : 0,
+            max: Number.isFinite(Number(maxRaw)) && maxRaw !== '' ? Number(maxRaw) : null,
+            emoji: String($('#horae-stat-new-emoji').val() || '').trim(),
+        });
+        stats.values[key] = Number.isFinite(Number(initialRaw)) && initialRaw !== '' ? Number(initialRaw) : 0;
+        $('#horae-stat-new-key, #horae-stat-new-label, #horae-stat-new-initial, #horae-stat-new-max, #horae-stat-new-emoji').val('');
+        renderStatsTab();
+        await getContext().saveChat?.();
+    });
+    $('#horae-stats-list')
+        .on('change', '.horae-stat-value-input', function () {
+            const row = $(this).closest('.horae-stat-row');
+            const stats = horaeManager.getStatsState();
+            const def = stats.defs?.[Number(row.data('index'))];
+            if (!def) return;
+            const next = Number(this.value);
+            if (!Number.isFinite(next)) return;
+            const prev = Number(stats.values[def.key] ?? 0);
+            stats.values[def.key] = next;
+            stats.log = (stats.log || []).concat({ key: def.key, from: prev, to: next, at: Date.now() });
+            if (stats.log.length > 300) stats.log = stats.log.slice(-300);
+            renderStatsTab();
+            _saveChatSoon();
+        })
+        .on('change', '.horae-stat-max', function () {
+            const row = $(this).closest('.horae-stat-row');
+            const stats = horaeManager.getStatsState();
+            const def = stats.defs?.[Number(row.data('index'))];
+            if (!def) return;
+            const n = Number(this.value);
+            def.max = Number.isFinite(n) && this.value !== '' ? n : null;
+            renderStatsTab();
+            _saveChatSoon();
+        })
+        .on('change', '.horae-stat-emoji', function () {
+            const row = $(this).closest('.horae-stat-row');
+            const stats = horaeManager.getStatsState();
+            const def = stats.defs?.[Number(row.data('index'))];
+            if (!def) return;
+            def.emoji = String(this.value || '').trim();
+            renderStatsTab();
+            _saveChatSoon();
+        })
+        .on('click', '.horae-stat-reset', function () {
+            const row = $(this).closest('.horae-stat-row');
+            const stats = horaeManager.getStatsState();
+            const def = stats.defs?.[Number(row.data('index'))];
+            if (!def) return;
+            const prev = Number(stats.values[def.key] ?? 0);
+            const next = Number.isFinite(Number(def.initial)) ? Number(def.initial) : 0;
+            stats.values[def.key] = next;
+            stats.log = (stats.log || []).concat({ key: def.key, from: prev, to: next, at: Date.now() });
+            renderStatsTab();
+            _saveChatSoon();
+        })
+        .on('click', '.horae-stat-del', function () {
+            const row = $(this).closest('.horae-stat-row');
+            const stats = horaeManager.getStatsState();
+            const idx = Number(row.data('index'));
+            const def = stats.defs?.[idx];
+            if (!def) return;
+            stats.defs.splice(idx, 1);
+            delete stats.values[def.key];
+            renderStatsTab();
+            _saveChatSoon();
+        });
+}
+
 function refreshAllDisplays() {
     buildPanelContent._affCache = null;
     enforceHiddenState();
@@ -9914,6 +10199,9 @@ function refreshAllDisplays() {
     updateLocationMemoryDisplay();
     updateTokenCounter();
     refreshHoraePorts();
+    renderCanonTab();
+    renderStatsTab();
+    updateLiteTabVisibility();
 }
 
 /** chat[0] 上的全局键——无法由 rebuild 系列函数重建，需在 meta 重置时保留 */
@@ -9921,7 +10209,7 @@ const _GLOBAL_META_KEYS = [
     'autoSummaries', '_deletedNpcs', '_deletedAgendaTexts',
     'locationMemory', 'relationships', 'rpg',
     '_rpgConfigs', '_pendingScanReview', '_userAddedNpcs',
-    '_purgedItems', '_purgeLog',
+    '_purgedItems', '_purgeLog', 'canonDiff', 'stats',
 ];
 
 function _saveGlobalMeta(meta) {
@@ -21585,6 +21873,7 @@ jQuery(async () => {
     await initDrawer();
     initTabs();
     initSettingsEvents();
+    initLitePanels();
     syncSettingsToUI();
 
     horaeManager.init(getContext(), settings);

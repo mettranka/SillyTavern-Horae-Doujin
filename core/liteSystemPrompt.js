@@ -93,3 +93,34 @@ export function getLiteSystemPrompt(aiLang) {
     const zh = aiLang === 'zh-CN' || aiLang === 'zh-TW';
     return zh ? ZH : EN;
 }
+
+const CANON_ZH = `\n\n【同人差分】当剧情出现与原作不同的设定（人物、时间线、世界观、能力规则、势力关系）时，写一行：canon:分类|原作设定=本作现状。
+· 只在首次出现该差异或现状发生变化时写，未变化禁止重复。
+· 该差异被剧情覆盖/恢复原作时，写 canon-:关键词。
+· 不要记录与当前剧情无关的设定对比。`;
+
+const CANON_EN = `\n\n[Canon Divergence] When the story differs from the source work (characters, timeline, world rules, powers, factions), write: canon:category|canon=here.
+· Only on first occurrence or when the current state changes; never repeat unchanged entries.
+· When the divergence is overwritten back to canon, write canon-:keyword.
+· Do not record comparisons irrelevant to the current scene.`;
+
+const STATS_ZH = `\n\n【数值】只能更新已经定义好的数值键，格式：
+stat:键名=+50（增加） / stat:键名=-3（减少） / stat:键名=1200（设为绝对值） / stat:键名=80/100（当前/上限）。
+· 没有定义的键一律不要写，禁止自己新建。
+· 数值没有变化时不写；一次回复最多写 3 行。
+· 这里只记录数值（如积分、能量、声望值、金钱），不要记录角色好感度。`;
+
+const STATS_EN = `\n\n[Stats] Only update predefined keys: stat:key=+50 (increase) / stat:key=-3 (decrease) / stat:key=1200 (absolute) / stat:key=80/100 (current/max).
+· Never write undefined keys; never invent new ones.
+· Skip when unchanged; at most 3 lines per reply.
+· Numbers only (points, energy, reputation, money). Do not record character affection here.`;
+
+export function getCanonRules(aiLang) {
+    const zh = aiLang === 'zh-CN' || aiLang === 'zh-TW';
+    return zh ? CANON_ZH : CANON_EN;
+}
+
+export function getStatsRules(aiLang) {
+    const zh = aiLang === 'zh-CN' || aiLang === 'zh-TW';
+    return zh ? STATS_ZH : STATS_EN;
+}

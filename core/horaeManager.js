@@ -7,7 +7,7 @@ import { parseStoryDate, calculateRelativeTime, calculateDetailedRelativeTime, g
 import { detectEffectiveAiLangIsZh, detectEffectiveAiLang } from './i18n.js';
 import { getPromptDefaultSync } from './promptDefaults.js';
 import { applyInjectBudget, resolveLiteOptions } from './injectBudget.js';
-import { getLiteSystemPrompt } from './liteSystemPrompt.js';
+import { getLiteSystemPrompt, getCanonRules, getStatsRules } from './liteSystemPrompt.js';
 
 /**
  * @typedef {Object} HoraeTimestamp
@@ -923,6 +923,44 @@ class HoraeManager {
             }
         }
         
+        // 同人差分（启用时；条目少则全量，多则按在场角色/地点过滤）
+        if (this.settings?.canonEnabled) {
+            const diff = this.getCanonDiff();
+            const entries = (diff.entries || []).filter(e => e.enabled !== false);
+            if (entries.length > 0) {
+                const present = (state.scene.characters_present || []).filter(Boolean);
+                const locRoot = (state.scene.location || '').split(/[·・]/)[0];
+                const picked = entries.length <= 8 ? entries : entries.filter(e => {
+                    const text = `${e.category}${e.canon}${e.here}`;
+                    return present.some(n => text.includes(n)) || (locRoot && text.includes(locRoot));
+                }).slice(0, 8);
+                if (picked.length > 0) {
+                    lines.push(`\n[${L('同人差分','Canon Divergence','原作との差分','원작 차이','Отличия от канона')}]`);
+                    for (const e of picked) {
+                        lines.push(`· ${e.category}: ${L('原作','canon','原作','원작','канон')}=${e.canon} → ${L('本作','here','本作','본작','здесь')}=${e.here}`);
+                    }
+                }
+            }
+        }
+
+        // 数值面板（启用时；只输出用户已定义的键）
+        if (this.settings?.statsEnabled) {
+            const st = this.getStatsState();
+            const parts = [];
+            for (const def of st.defs) {
+                const v = st.values[def.key];
+                if (v === undefined || v === null || v === '') continue;
+                const label = def.label || def.key;
+                const emoji = def.emoji ? `${def.emoji}` : '';
+                const maxPart = Number.isFinite(Number(def.max)) ? `/${def.max}` : '';
+                parts.push(`${emoji}${label}:${v}${maxPart}`);
+                if (parts.length >= 16) break;
+            }
+            if (parts.length > 0) {
+                lines.push(`[${L('数值','Stats','数値','수치','Значения')}|${parts.join(' ')}]`);
+            }
+        }
+
         // 物品（已装备的物品不在此处显示，避免重复）
         if (sendItems) {
             const items = Object.entries(state.items);
@@ -1511,6 +1549,7 @@ class HoraeManager {
         const s = String(value || '').trim();
         if (!s) return true;
         if (/（必填）|\(required\)|必填/i.test(s)) return true;
+        if (/^(键名|数值|原作设定|本作现状|分类\|)/.test(s)) return true;
         return /^(日期|时间|日期\s*时间|地点|场景|氛围|角色名|角色|内容|物品名|事件|摘要|事件摘要|外观|外貌|性格|关系|持有者|精确位置|emoji|示例|数值|名\|)/i.test(s);
     }
 
@@ -1521,7 +1560,7 @@ class HoraeManager {
             const line = this._normalizeFieldLine(raw);
             const m = /^([a-zA-Z][a-zA-Z_\-!]*):(.*)$/.exec(line);
             if (!m) continue;
-            if (!/^(time|timestamp|location|atmosphere|scene_desc|characters|costume|item!*|item-|event|affection|npc|agenda-?|rel|mood)$/.test(m[1])) continue;
+            if (!/^(time|timestamp|location|atmosphere|scene_desc|characters|costume|item!*|item-|event|affection|npc|agenda-?|rel|mood|canon-?|stat)$/.test(m[1])) continue;
             if (this._isPlaceholderValue(m[2])) continue;
             n++;
         }
@@ -1585,6 +1624,9 @@ class HoraeManager {
             deletedAgenda: [],
             mood: {},
             relationships: [],
+            canonEntries: [],
+            canonDeleted: [],
+            statChanges: [],
         };
         
         for (const line of lines) {
@@ -1596,7 +1638,7 @@ class HoraeManager {
             if (sepIdx > 0) {
                 const fieldName = trimmedLine.slice(0, sepIdx);
                 const fieldValue = trimmedLine.slice(sepIdx + 1);
-                if (/^(time|timestamp|location|atmosphere|scene_desc|characters|costume|item!*|item-|event|affection|npc|agenda-?|rel|mood)$/.test(fieldName)
+                if (/^(time|timestamp|location|atmosphere|scene_desc|characters|costume|item!*|item-|event|affection|npc|agenda-?|rel|mood|canon-?|stat)$/.test(fieldName)
                     && this._isPlaceholderValue(fieldValue)) continue;
             }
             
@@ -1837,6 +1879,53 @@ class HoraeManager {
                     }
                 }
             }
+            // canon:分类|原作设定=本作现状（同人差分；首次出现与原作不同时写）
+            else if (trimmedLine.startsWith('canon:')) {
+                const raw = trimmedLine.substring(6).trim();
+                const pipeIdx = raw.indexOf('|');
+                const eqIdx = raw.indexOf('=');
+                if (eqIdx > 0 && (!pipeIdx || pipeIdx < eqIdx)) {
+                    const category = pipeIdx > 0 ? raw.substring(0, pipeIdx).trim() : '设定';
+                    const canon = (pipeIdx > 0 ? raw.substring(pipeIdx + 1, eqIdx) : raw.substring(0, eqIdx)).trim();
+                    const here = raw.substring(eqIdx + 1).trim();
+                    if (canon && here) result.canonEntries.push({ category, canon, here });
+                }
+            }
+            // canon-:关键词（该差异已被剧情覆盖/失效）
+            else if (trimmedLine.startsWith('canon-:')) {
+                const kw = trimmedLine.substring(7).trim();
+                if (kw) result.canonDeleted.push(kw);
+            }
+            // stat:键名=+50 / stat:键名=-3 / stat:键名=1200 / stat:键名=80/100
+            else if (trimmedLine.startsWith('stat:')) {
+                const raw = trimmedLine.substring(5).trim();
+                const eqIdx = raw.indexOf('=');
+                if (eqIdx > 0) {
+                    const key = raw.substring(0, eqIdx).trim();
+                    const valRaw = raw.substring(eqIdx + 1).trim();
+                    if (key && valRaw) {
+                        let op = 'absolute';
+                        let value = NaN;
+                        let max = null;
+                        if (/^[+＋]/.test(valRaw)) {
+                            op = 'delta';
+                            value = parseFloat(valRaw.replace(/^[+＋]/, ''));
+                        } else if (/^[-－]/.test(valRaw)) {
+                            op = 'delta';
+                            value = -parseFloat(valRaw.replace(/^[-－]/, ''));
+                        } else if (valRaw.includes('/')) {
+                            const [cur, mx] = valRaw.split('/');
+                            value = parseFloat(cur);
+                            max = parseFloat(mx);
+                        } else {
+                            value = parseFloat(valRaw.replace(/^=/, ''));
+                        }
+                        if (Number.isFinite(value)) {
+                            result.statChanges.push({ key, op, value, max: Number.isFinite(max) ? max : null });
+                        }
+                    }
+                }
+            }
         }
 
         // 解析自定义表格数据
@@ -1878,7 +1967,10 @@ class HoraeManager {
             + Object.keys(result.mood).length
             + result.agenda.length
             + result.deletedAgenda.length
-            + (result.relationships?.length || 0);
+            + (result.relationships?.length || 0)
+            + (result.canonEntries?.length || 0)
+            + (result.canonDeleted?.length || 0)
+            + (result.statChanges?.length || 0);
 
         if (recognized === 0 && tableMatches.length === 0 && rpgMatches.length === 0) {
             return null;
@@ -1982,6 +2074,18 @@ class HoraeManager {
         if (parsed.mood && Object.keys(parsed.mood).length > 0) {
             if (!meta.mood) meta.mood = {};
             Object.assign(meta.mood, parsed.mood);
+        }
+
+        // 数值变更：按楼层保存，便于编辑/删除后回推
+        if (parsed.statChanges?.length > 0) {
+            meta.statChanges = parsed.statChanges;
+        }
+        // 同人差分：按楼层保存，便于重建
+        if (parsed.canonEntries?.length > 0) {
+            meta.canonEntries = parsed.canonEntries;
+        }
+        if (parsed.canonDeleted?.length > 0) {
+            meta.canonDeleted = parsed.canonDeleted;
         }
         
         // tableUpdates 作为副属性传递
@@ -2915,6 +3019,128 @@ class HoraeManager {
         }
     }
 
+    // ===== 同人差分 / 数值面板（Lite 新模块） =====
+
+    getCanonDiff() {
+        const chat = this.getChat();
+        const diff = chat?.[0]?.horae_meta?.canonDiff;
+        if (!diff || typeof diff !== 'object') return { work: '', entries: [] };
+        if (!Array.isArray(diff.entries)) diff.entries = [];
+        return diff;
+    }
+
+    _mergeCanonDiff(entries) {
+        const chat = this.getChat();
+        if (!chat?.length || !entries?.length) return;
+        const firstMsg = chat[0];
+        if (!firstMsg.horae_meta) firstMsg.horae_meta = createEmptyMeta();
+        const diff = firstMsg.horae_meta.canonDiff || (firstMsg.horae_meta.canonDiff = { work: '', entries: [] });
+        if (!Array.isArray(diff.entries)) diff.entries = [];
+        for (const e of entries) {
+            const idx = diff.entries.findIndex(x => x.category === e.category && x.canon === e.canon);
+            if (idx >= 0) {
+                diff.entries[idx].here = e.here;
+                diff.entries[idx].updatedAt = Date.now();
+            } else {
+                diff.entries.push({
+                    id: `cd_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+                    category: e.category,
+                    canon: e.canon,
+                    here: e.here,
+                    enabled: true,
+                    createdAt: Date.now(),
+                });
+            }
+        }
+        if (diff.entries.length > 300) diff.entries = diff.entries.slice(-300);
+    }
+
+    _removeCanonDiff(keywords) {
+        const chat = this.getChat();
+        const diff = chat?.[0]?.horae_meta?.canonDiff;
+        if (!diff?.entries?.length || !keywords?.length) return 0;
+        let removed = 0;
+        for (const kw of keywords) {
+            const k = String(kw).trim();
+            if (!k) continue;
+            const before = diff.entries.length;
+            diff.entries = diff.entries.filter(e => !(`${e.canon}${e.here}`).includes(k));
+            removed += before - diff.entries.length;
+        }
+        return removed;
+    }
+
+    getStatsState() {
+        const chat = this.getChat();
+        const stats = chat?.[0]?.horae_meta?.stats;
+        if (!stats || typeof stats !== 'object') return { defs: [], values: {}, log: [] };
+        if (!Array.isArray(stats.defs)) stats.defs = [];
+        if (!stats.values || typeof stats.values !== 'object') stats.values = {};
+        if (!Array.isArray(stats.log)) stats.log = [];
+        return stats;
+    }
+
+    /** AI 只能更新用户已定义的数值键（不允许自动新建） */
+    _applyStatChanges(changes, messageIndex = null) {
+        const chat = this.getChat();
+        if (!chat?.length || !changes?.length) return 0;
+        const firstMsg = chat[0];
+        if (!firstMsg.horae_meta) firstMsg.horae_meta = createEmptyMeta();
+        const stats = firstMsg.horae_meta.stats
+            || (firstMsg.horae_meta.stats = { defs: [], values: {}, log: [] });
+        if (!Array.isArray(stats.defs)) stats.defs = [];
+        if (!stats.values) stats.values = {};
+        if (!Array.isArray(stats.log)) stats.log = [];
+
+        let applied = 0;
+        for (const ch of changes) {
+            const key = String(ch.key || '').trim();
+            if (!key) continue;
+            const def = stats.defs.find(d => d.key === key || d.label === key || (d.aliases || []).includes(key));
+            if (!def) continue; // 未定义的键：忽略，不自动新建
+
+            const prev = Number(stats.values[def.key] ?? def.initial ?? 0);
+            let next = ch.op === 'delta' ? prev + ch.value : ch.value;
+            if (Number.isFinite(def.max)) next = Math.min(def.max, next);
+            if (Number.isFinite(def.min)) next = Math.max(def.min, next);
+            if (!Number.isFinite(next)) continue;
+            next = Math.round(next * 100) / 100;
+            if (next === prev) continue;
+
+            stats.values[def.key] = next;
+            stats.log.push({
+                turn: messageIndex,
+                key: def.key,
+                from: prev,
+                to: next,
+                at: Date.now(),
+            });
+            applied++;
+        }
+        if (stats.log.length > 300) stats.log = stats.log.slice(-300);
+        return applied;
+    }
+
+    /** 从所有消息重建数值（用于编辑/删除楼层后回推） */
+    rebuildStats() {
+        const chat = this.getChat();
+        if (!chat?.length) return;
+        const firstMsg = chat[0];
+        if (!firstMsg.horae_meta) firstMsg.horae_meta = createEmptyMeta();
+        const stats = firstMsg.horae_meta.stats
+            || (firstMsg.horae_meta.stats = { defs: [], values: {}, log: [] });
+        if (!Array.isArray(stats.defs)) stats.defs = [];
+        stats.values = {};
+        stats.log = [];
+        for (const def of stats.defs) {
+            stats.values[def.key] = Number.isFinite(Number(def.initial)) ? Number(def.initial) : 0;
+        }
+        for (let i = 1; i < chat.length; i++) {
+            const changes = chat[i]?.horae_meta?.statChanges;
+            if (changes?.length) this._applyStatChanges(changes, i);
+        }
+    }
+
     /** 从所有消息重建 chat[0] 的关系网络（用于编辑/删除后回推） */
     rebuildRelationships() {
         const chat = this.getChat();
@@ -2931,8 +3157,6 @@ class HoraeManager {
             if (rels?.length) this._mergeRelationships(rels);
         }
     }
-
-    /** 从所有消息重建 chat[0] 的场景记忆（用于编辑/删除/重新生成后回推） */
     rebuildLocationMemory() {
         const chat = this.getChat();
         if (!chat?.length) return;
@@ -3318,6 +3542,17 @@ class HoraeManager {
             // 关系网络：合并到 chat[0].horae_meta.relationships
             if (parsed.relationships && parsed.relationships.length > 0) {
                 this._mergeRelationships(parsed.relationships);
+            }
+
+            // 同人差分：合并/失效到 chat[0].horae_meta.canonDiff
+            if (this.settings?.canonEnabled) {
+                if (parsed.canonEntries?.length > 0) this._mergeCanonDiff(parsed.canonEntries);
+                if (parsed.canonDeleted?.length > 0) this._removeCanonDiff(parsed.canonDeleted);
+            }
+
+            // 数值面板：只更新用户已定义的键
+            if (this.settings?.statsEnabled && parsed.statChanges?.length > 0) {
+                this._applyStatChanges(parsed.statChanges, messageIndex);
             }
             
             this.setMessageMeta(messageIndex, newMeta);
@@ -3757,17 +3992,23 @@ class HoraeManager {
                      this._generateCustomCalendarPrompt();
         const fieldLines = this.getPromptFieldLines();
 
+        // 可选模块规则：仅在该模块启用时追加
+        const lang = this._getAiOutputLang();
+        let moduleRules = '';
+        if (this.settings?.canonEnabled) moduleRules += getCanonRules(lang);
+        if (this.settings?.statsEnabled) moduleRules += getStatsRules(lang);
+
         // Lite 规则档：默认使用精简版；rulesProfile = 'custom' 可切回用户自己的长提示词
         const liteCfg = this.settings?.liteInject;
         const rulesProfile = liteCfg?.rulesProfile || 'lite';
         if (liteCfg && liteCfg.enabled !== false && rulesProfile === 'lite') {
-            let liteText = getLiteSystemPrompt(this._getAiOutputLang())
+            let liteText = getLiteSystemPrompt(lang)
                 .replace(/\{\{user\}\}/gi, userName)
                 .replace(/\{\{char\}\}/gi, charName);
             for (const [key, value] of Object.entries(fieldLines)) {
                 liteText = liteText.replace(new RegExp(`\\$\\{${key}\\}`, 'g'), value);
             }
-            return liteText + subs;
+            return liteText + moduleRules + subs;
         }
 
         if (this.settings?.customSystemPrompt) {
@@ -3777,13 +4018,13 @@ class HoraeManager {
             for (const [key, value] of Object.entries(fieldLines)) {
                 custom = custom.replace(new RegExp(`\\$\\{${key}\\}`, 'g'), value);
             }
-            return custom + subs;
+            return custom + moduleRules + subs;
         }
 
         const base = this.getDefaultSystemPrompt({ systemPromptAddition: subs })
             .replace(/\{\{user\}\}/gi, userName)
             .replace(/\{\{char\}\}/gi, charName);
-        return '\n' + base;
+        return '\n' + base + moduleRules;
     }
 
     getDefaultSystemPrompt(vars = null) {

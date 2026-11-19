@@ -1,4 +1,4 @@
-{
+﻿{
     "plugin": {
         "name": "Horae Memory",
         "version_prefix": "v"
@@ -10,6 +10,8 @@
         "items": "Items",
         "locations": "Scenes",
         "rpg": "RPG",
+        "canon": "Canon",
+        "stats": "Stats",
         "settings": "Settings"
     },
     "status": {
