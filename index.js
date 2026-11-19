@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Horae - 时光记忆插件 
  * 基于时间锚点的AI记忆增强系统
  * 
@@ -12,7 +12,7 @@ import { slideToggle } from '/lib.js';
 
 import { horaeManager, createEmptyMeta, getItemBaseName } from './core/horaeManager.js';
 import { capTextToBudget } from './core/injectBudget.js';
-import { getLiteSystemPrompt } from './core/liteSystemPrompt.js';
+import { getLiteSystemPrompt, getCanonRules, getStatsRules } from './core/liteSystemPrompt.js';
 import { vectorManager } from './core/vectorManager.js';
 import { calculateRelativeTime, calculateDetailedRelativeTime, formatRelativeTime, generateTimeReference, getCurrentSystemTime, formatStoryDate, formatFullDateTime, parseStoryDate } from './utils/timeUtils.js';
 import { t, tForLang, initI18n, getLanguage, isZhLocale, setLanguage, detectEffectiveAiLangIsZh, detectEffectiveAiLang } from './core/i18n.js';
@@ -10011,12 +10011,37 @@ function renderStatsTab() {
     }).join('');
 }
 
+function updateLiteModuleRulesPreview() {
+    const el = document.getElementById('horae-lite-module-rules');
+    if (!el) return;
+    const lang = detectEffectiveAiLang(settings);
+    const canonCount = (horaeManager.getCanonDiff().entries || []).filter(e => e.enabled !== false).length;
+    const statCount = (horaeManager.getStatsState().defs || []).length;
+
+    let text = '';
+    if (settings.canonEnabled) text += getCanonRules(lang);
+    if (settings.statsEnabled && statCount > 0) text += getStatsRules(lang);
+    el.value = text.trim() || '（当前没有模块附加规则）';
+
+    const status = document.getElementById('horae-lite-module-status');
+    if (status) {
+        const parts = [
+            `同人：${settings.canonEnabled ? '已开启' : '已关闭'}，${canonCount} 条`,
+            `数值：${settings.statsEnabled ? '已开启' : '已关闭'}，${statCount} 个键`,
+        ];
+        if (settings.statsEnabled && statCount === 0) parts.push('（先添加数值键，规则才会注入）');
+        if (settings.canonEnabled) parts.push('（同人规则已随精简档一起注入）');
+        status.textContent = parts.join(' · ');
+    }
+}
+
 function initLitePanels() {
     // ── 设置开关 ──
     $('#horae-setting-canon-enabled').prop('checked', !!settings.canonEnabled).on('change', async function () {
         settings.canonEnabled = this.checked;
         saveSettings();
         updateLiteTabVisibility();
+        updateLiteModuleRulesPreview();
         renderCanonTab();
         if (settings.canonEnabled) {
             await getContext().saveChat?.();
@@ -10065,6 +10090,7 @@ function initLitePanels() {
         ta.prop('disabled', profile !== 'lite');
         $('#horae-lite-rules-count').text(ta.val()?.length || 0);
         $('#horae-lite-rules-reset').prop('disabled', profile !== 'lite');
+        updateLiteModuleRulesPreview();
     };
     syncLiteRulesUI();
     $('#horae-lite-rules-profile').on('change', function () {
@@ -10252,6 +10278,7 @@ function refreshAllDisplays() {
     renderCanonTab();
     renderStatsTab();
     updateLiteTabVisibility();
+    updateLiteModuleRulesPreview();
 }
 
 /** chat[0] 上的全局键——无法由 rebuild 系列函数重建，需在 meta 重置时保留 */

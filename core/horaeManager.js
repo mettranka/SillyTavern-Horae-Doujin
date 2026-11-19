@@ -3995,11 +3995,11 @@ class HoraeManager {
                      this._generateCustomCalendarPrompt();
         const fieldLines = this.getPromptFieldLines();
 
-        // 可选模块规则：仅在该模块启用且已有数据时追加（空模块 0 token）
+        // 可选模块规则：同人只要开启就注入（否则 AI 不知道 canon: 语法，永远无法自动记录）；
+        // 数值必须已有用户定义的键才注入（AI 不允许自建键，没键时规则没有意义，纯浪费 token）
         const lang = this._getAiOutputLang();
         let moduleRules = '';
-        const canonEntries = this.getCanonDiff().entries || [];
-        if (this.settings?.canonEnabled && canonEntries.some(e => e.enabled !== false)) {
+        if (this.settings?.canonEnabled) {
             moduleRules += getCanonRules(lang);
         }
         const statDefs = this.getStatsState().defs || [];
