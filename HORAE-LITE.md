@@ -1,4 +1,4 @@
-# Horae Lite 改造方案（进行中）
+﻿# Horae Lite 改造方案（进行中）
 
 > 目标：**注入更轻、模块更少、记忆不变**，并补上「同人差分」与「数值面板」。
 > 硬约束：**旧聊天记录 100% 兼容**——只新增可选字段，不改写、不迁移、不删除既有数据。
@@ -52,7 +52,7 @@
 {
   enabled: true,
   rulesProfile: 'lite',        // 'lite' = 精简规则；'custom' = 用回自己的 customSystemPrompt
-  maxChars: 4200,              // data prompt 字符上限（摘要优先，可超出）
+  maxChars: 4200,              // 注入预算：只约束可裁剪内容，📋 摘要不计入也不裁剪
   itemLimit: 40,
   npcLimit: 15,
   agendaLimit: 12,

@@ -10041,6 +10041,7 @@ function initLitePanels() {
         settings.liteInject.maxChars = n;
         this.value = n;
         saveSettings();
+        updateTokenCounter();
     });
     $('#horae-lite-stale-turns').on('change', function () {
         const n = Math.max(5, parseInt(this.value, 10) || 30);

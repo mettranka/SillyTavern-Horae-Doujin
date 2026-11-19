@@ -396,10 +396,10 @@
                         <span class="horae-setting-sub-hint">只记录纯数值（积分/能量/声望/金钱），不含好感度；AI 只能更新你定义的键。</span>
                     </div>
                     <div class="horae-setting-item">
-                        <label>Lite 注入上限</label>
+                        <label>注入预算（不含摘要）</label>
                         <div class="horae-inline-row">
                             <input type="number" id="horae-lite-max-chars" class="horae-num-input" min="600" max="20000" step="100">
-                            <span class="horae-setting-sub-hint">字符；摘要优先，超出后先砍待办/NPC/物品/旧事件</span>
+                            <span class="horae-setting-sub-hint">字符。只约束可裁剪部分：超出后按 待办 → NPC → 物品 → 旧事件 的顺序丢弃；📋 摘要永不裁剪，所以总长度可能超过这个值</span>
                         </div>
                     </div>
                     <div class="horae-setting-item">

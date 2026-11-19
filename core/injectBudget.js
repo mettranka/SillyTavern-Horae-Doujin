@@ -185,11 +185,15 @@ export function applyInjectBudget(text, options = {}) {
     capTimelineKind('important', lite.timelineImportantLimit);
     capTimelineKind('normal', lite.timelineNormalLimit);
 
-    // ── 2) 全文字符预算 ─────────────────────────────
+    // ── 2) 字符预算（只约束“可裁剪内容”，📋 摘要不计入也不裁剪） ──
     const sizeOf = () => rows.reduce((n, r) => (r.dropped ? n : n + r.line.length + 1), 0);
     let total = sizeOf();
+    const summaryChars = rows.reduce(
+        (n, r) => (r.kind === 'summary' && !r.dropped ? n + r.line.length + 1 : n), 0);
+    // 摘要属于压缩记忆，永远保留；预算只针对其余部分，因此目标值 = 预算 + 摘要
+    const targetTotal = lite.maxChars + summaryChars;
 
-    if (total > lite.maxChars) {
+    if (total > targetTotal) {
         const sacrificeOrder = { agenda: 0, npc: 1, items: 2, normal: 3, important: 4 };
         const remainingFloors = { ...lite.floors };
         const keyOf = (r) => (r.section === 'timeline' ? r.kind : r.section);
@@ -202,7 +206,7 @@ export function applyInjectBudget(text, options = {}) {
             });
 
         for (const { r } of droppable) {
-            if (total <= lite.maxChars) break;
+            if (total <= targetTotal) break;
             const floorKey = keyOf(r);
             const remaining = rows.filter(x => x.section === r.section && x.kind === r.kind && !x.dropped).length;
             if (remaining <= (remainingFloors[floorKey] ?? 0)) continue;
