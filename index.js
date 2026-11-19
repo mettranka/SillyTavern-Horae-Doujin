@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Horae - 时光记忆插件 
  * 基于时间锚点的AI记忆增强系统
  * 
@@ -9887,6 +9887,94 @@ function _renderRpgHudFromSnapshot(messageEl, messageIndex, rpg) {
  * 刷新所有显示
  */
 /**
+ * 一键瘦身：清理陈旧物品 + 压缩冗余元数据 + 重建派生数据，并回报前后体积。
+ * 不删除任何楼层原文；被清理的物品进入黑名单，剧情再次提到会自动恢复。
+ */
+async function runOneClickSlim() {
+    const chat = horaeManager.getChat();
+    if (!chat?.length) {
+        showToast('当前没有打开的聊天', 'warning');
+        return;
+    }
+    const ok = confirm([
+        '一键瘦身将执行：',
+        '· 清理长期未变更的普通物品（重要物品保留）',
+        '· 压缩场景记忆 / 关系网络中的冗余条目',
+        '· 裁剪清理日志',
+        '· 重建派生数据（关系、场景记忆、数值）',
+        '',
+        '不会删除任何楼层原文；被清理的物品若在剧情中再次出现会自动恢复。',
+        '',
+        '继续？',
+    ].join('\n'));
+    if (!ok) return;
+
+    if (!chat[0].horae_meta) chat[0].horae_meta = createEmptyMeta();
+    const meta = chat[0].horae_meta;
+    const sizeBefore = JSON.stringify(meta).length;
+    const charsBefore = horaeManager.generateCompactPrompt(0).length;
+
+    const prune = horaeManager.pruneItems({
+        staleTurns: Number(settings.liteCleanup?.staleTurns) || 30,
+        keepImportant: settings.liteCleanup?.keepImportant !== false,
+    });
+
+    // 先重建（丢弃已失效条目），再做上限裁剪
+    try { horaeManager.rebuildRelationships(); } catch (e) { console.warn('[Horae Lite] 重建关系失败:', e); }
+    try { horaeManager.rebuildLocationMemory(); } catch (e) { console.warn('[Horae Lite] 重建场景记忆失败:', e); }
+    try { horaeManager.rebuildStats(); } catch (e) { console.warn('[Horae Lite] 重建数值失败:', e); }
+
+    let trimmedSections = 0;
+    if (Array.isArray(meta._purgeLog) && meta._purgeLog.length > 100) {
+        meta._purgeLog = meta._purgeLog.slice(-100);
+        trimmedSections++;
+    }
+    if (meta.locationMemory && typeof meta.locationMemory === 'object') {
+        const entries = Object.entries(meta.locationMemory);
+        if (entries.length > 100) {
+            const edited = entries.filter(([, v]) => v?._userEdited);
+            const rest = entries
+                .filter(([, v]) => !v?._userEdited)
+                .sort((a, b) => String(b[1]?.lastUpdated || '').localeCompare(String(a[1]?.lastUpdated || '')))
+                .slice(0, Math.max(0, 100 - edited.length));
+            const next = {};
+            for (const [k, v] of [...edited, ...rest]) next[k] = v;
+            meta.locationMemory = next;
+            trimmedSections++;
+        }
+    }
+    if (Array.isArray(meta.relationships) && meta.relationships.length > 200) {
+        const edited = meta.relationships.filter(r => r?._userEdited);
+        const rest = meta.relationships.filter(r => !r?._userEdited).slice(-Math.max(0, 200 - edited.length));
+        meta.relationships = [...edited, ...rest];
+        trimmedSections++;
+    }
+
+    try {
+        await getContext().saveChat();
+    } catch (e) {
+        console.warn('[Horae Lite] 瘦身保存失败:', e);
+    }
+    refreshAllDisplays();
+    updateTokenCounter();
+
+    const sizeAfter = JSON.stringify(meta).length;
+    const charsAfter = horaeManager.generateCompactPrompt(0).length;
+    const savedKB = Math.max(0, Math.round((sizeBefore - sizeAfter) / 1024));
+    const savedChars = Math.max(0, charsBefore - charsAfter);
+    console.log('[Horae Lite] 一键瘦身完成', {
+        purgedItems: prune.purged.length,
+        trimmedSections,
+        metaBytes: `${sizeBefore} -> ${sizeAfter}`,
+        injectChars: `${charsBefore} -> ${charsAfter}`,
+    });
+    showToast(
+        `瘦身完成：物品 -${prune.purged.length}，元数据 -${savedKB}KB，注入 -${savedChars} 字`,
+        'success',
+    );
+}
+
+/**
  * Lite 自动清理：把「长期未变更 + 非重要」的物品移出聚合与注入。
  * 只维护 chat[0]._purgedItems 黑名单，message.horae_meta 原始记录保留。
  */
@@ -10262,6 +10350,13 @@ function initLitePanels() {
     updateLiteTabVisibility();
     renderCanonTab();
     renderStatsTab();
+
+    $('#horae-btn-slim').on('click', () => {
+        runOneClickSlim().catch(err => {
+            console.error('[Horae Lite] 一键瘦身失败:', err);
+            showToast('瘦身失败：' + (err?.message || err), 'error');
+        });
+    });
 }
 
 function refreshAllDisplays() {
