@@ -3992,11 +3992,17 @@ class HoraeManager {
                      this._generateCustomCalendarPrompt();
         const fieldLines = this.getPromptFieldLines();
 
-        // 可选模块规则：仅在该模块启用时追加
+        // 可选模块规则：仅在该模块启用且已有数据时追加（空模块 0 token）
         const lang = this._getAiOutputLang();
         let moduleRules = '';
-        if (this.settings?.canonEnabled) moduleRules += getCanonRules(lang);
-        if (this.settings?.statsEnabled) moduleRules += getStatsRules(lang);
+        const canonEntries = this.getCanonDiff().entries || [];
+        if (this.settings?.canonEnabled && canonEntries.some(e => e.enabled !== false)) {
+            moduleRules += getCanonRules(lang);
+        }
+        const statDefs = this.getStatsState().defs || [];
+        if (this.settings?.statsEnabled && statDefs.length > 0) {
+            moduleRules += getStatsRules(lang);
+        }
 
         // Lite 规则档：默认使用精简版；rulesProfile = 'custom' 可切回用户自己的长提示词
         const liteCfg = this.settings?.liteInject;

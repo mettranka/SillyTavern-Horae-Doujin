@@ -377,6 +377,40 @@
             <!-- 设置页 -->
             <div id="horae-tab-settings" class="horae-tab-content">
                 <div class="horae-settings-section" style="margin-bottom:12px;">
+                    <div class="horae-section-header">
+                        <i class="fa-solid fa-feather"></i>
+                        Lite 模块
+                    </div>
+                    <div class="horae-setting-item">
+                        <label>
+                            <input type="checkbox" id="horae-setting-canon-enabled">
+                            同人差分
+                        </label>
+                        <span class="horae-setting-sub-hint">记录「原作设定 → 本作现状」。没有同人内容时关掉即可，不占 token。</span>
+                    </div>
+                    <div class="horae-setting-item">
+                        <label>
+                            <input type="checkbox" id="horae-setting-stats-enabled">
+                            数值面板
+                        </label>
+                        <span class="horae-setting-sub-hint">只记录纯数值（积分/能量/声望/金钱），不含好感度；AI 只能更新你定义的键。</span>
+                    </div>
+                    <div class="horae-setting-item">
+                        <label>Lite 注入上限</label>
+                        <div class="horae-inline-row">
+                            <input type="number" id="horae-lite-max-chars" class="horae-num-input" min="600" max="20000" step="100">
+                            <span class="horae-setting-sub-hint">字符；摘要优先，超出后先砍待办/NPC/物品/旧事件</span>
+                        </div>
+                    </div>
+                    <div class="horae-setting-item">
+                        <label>物品清理阈值</label>
+                        <div class="horae-inline-row">
+                            <input type="number" id="horae-lite-stale-turns" class="horae-num-input" min="5" max="500" step="5">
+                            <span class="horae-setting-sub-hint">回合；超过该回合数未变更且近期未提及的普通物品会被清理（重要物品保留）</span>
+                        </div>
+                    </div>
+                </div>
+                <div class="horae-settings-section" style="margin-bottom:12px;">
                     <div class="horae-section-header" data-i18n="settings.configProfile">
                         <i class="fa-solid fa-sliders"></i>
                         Horae 配置档
@@ -888,38 +922,6 @@
                             情绪追踪
                         </label>
                         <span class="horae-setting-sub-hint" data-i18n="settings.sendMoodHint">追踪在场角色的情绪/心理状态变化，帮助AI保持角色情绪连贯性。AI仅在情绪明显变化时输出。</span>
-                    </div>
-                    <div class="horae-setting-item">
-                        <label>
-                            <input type="checkbox" id="horae-setting-canon-enabled">
-                            同人差分
-                        </label>
-                        <span class="horae-setting-sub-hint">开启后出现「同人」页：记录原作设定与本作现状的差异，只注入相关条目。没有同人内容时请保持关闭。</span>
-                    </div>
-                    <div class="horae-setting-item">
-                        <label>
-                            <input type="checkbox" id="horae-setting-stats-enabled">
-                            数值面板
-                        </label>
-                        <span class="horae-setting-sub-hint">开启后出现「数值」页：只记录纯数值（积分/能量/声望/金钱），不含好感度。AI 只能更新已定义的键。</span>
-                    </div>
-                    <div class="horae-setting-item" style="border-top: 1px solid var(--horae-border); padding-top: 8px; margin-top: 4px;">
-                        <label>
-                            Lite 注入上限
-                        </label>
-                        <div class="horae-inline-row">
-                            <input type="number" id="horae-lite-max-chars" class="horae-num-input" min="600" max="20000" step="100">
-                            <span class="horae-setting-sub-hint">字符；摘要优先，超出后先砍待办/NPC/物品/旧事件</span>
-                        </div>
-                    </div>
-                    <div class="horae-setting-item">
-                        <label>
-                            物品清理阈值
-                        </label>
-                        <div class="horae-inline-row">
-                            <input type="number" id="horae-lite-stale-turns" class="horae-num-input" min="5" max="500" step="5">
-                            <span class="horae-setting-sub-hint">回合；超过该回合数未变更且近期未提及的普通物品会被清理（重要物品保留）</span>
-                        </div>
                     </div>
                     <div class="horae-setting-item" style="border-top: 1px solid var(--horae-border); padding-top: 8px; margin-top: 4px;">
                         <label data-i18n="settings.antiParaphrase">

@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Horae - 时光记忆插件 
  * 基于时间锚点的AI记忆增强系统
  * 
@@ -268,9 +268,9 @@ const DEFAULT_SETTINGS = {
         timelineNormalLimit: 5,
         skipAntiParaphrase: true,
     },
-    // Lite 可选模块
-    canonEnabled: false,   // 同人差分：记录「原作设定 vs 本作现状」
-    statsEnabled: false,   // 数值面板：只记录数值（积分/能量/声望…），不含好感度
+    // Lite 可选模块（默认开启；无数据时零 token，可在设置页关闭）
+    canonEnabled: true,    // 同人差分：记录「原作设定 vs 本作现状」
+    statsEnabled: true,    // 数值面板：只记录数值（积分/能量/声望…），不含好感度
     // Lite 自动清理：重要物品保留，长期未变更的普通物品从聚合/注入中移除
     liteCleanup: {
         enabled: true,
@@ -981,6 +981,13 @@ function loadSettings() {
     if (settings.rpgMode || settings.rpgDiceEnabled) {
         settings.rpgMode = false;
         settings.rpgDiceEnabled = false;
+        changed = true;
+    }
+    // Lite：一次性打开同人/数值模块（此后可在设置页自由开关）
+    if (!settings._liteModulesMigrated) {
+        settings.canonEnabled = true;
+        settings.statsEnabled = true;
+        settings._liteModulesMigrated = true;
         changed = true;
     }
     if (_normalizeAutoSummarySettingsInPlace(saved) || _normalizePromptSettingsInPlace() || _normalizeVectorRecallPresetsInPlace() || _normalizeRpgSettingsInPlace()) changed = true;
@@ -10186,6 +10193,10 @@ function initLitePanels() {
             renderStatsTab();
             _saveChatSoon();
         });
+
+    updateLiteTabVisibility();
+    renderCanonTab();
+    renderStatsTab();
 }
 
 function refreshAllDisplays() {
@@ -16185,6 +16196,11 @@ function syncSettingsToUI() {
     // 情绪追踪
     $('#horae-setting-send-mood').prop('checked', !!settings.sendMood);
     $('#horae-mood-prompt-group').toggle(!!settings.sendMood);
+
+    // Lite 模块开关
+    $('#horae-setting-canon-enabled').prop('checked', !!settings.canonEnabled);
+    $('#horae-setting-stats-enabled').prop('checked', !!settings.statsEnabled);
+    updateLiteTabVisibility();
 
     // 反转述模式
     $('#horae-setting-anti-paraphrase').prop('checked', !!settings.antiParaphraseMode);
