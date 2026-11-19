@@ -12,6 +12,7 @@ import { slideToggle } from '/lib.js';
 
 import { horaeManager, createEmptyMeta, getItemBaseName } from './core/horaeManager.js';
 import { capTextToBudget } from './core/injectBudget.js';
+import { getLiteSystemPrompt } from './core/liteSystemPrompt.js';
 import { vectorManager } from './core/vectorManager.js';
 import { calculateRelativeTime, calculateDetailedRelativeTime, formatRelativeTime, generateTimeReference, getCurrentSystemTime, formatStoryDate, formatFullDateTime, parseStoryDate } from './utils/timeUtils.js';
 import { t, tForLang, initI18n, getLanguage, isZhLocale, setLanguage, detectEffectiveAiLangIsZh, detectEffectiveAiLang } from './core/i18n.js';
@@ -260,6 +261,7 @@ const DEFAULT_SETTINGS = {
     liteInject: {
         enabled: true,
         rulesProfile: 'lite',
+        rulesContent: '',      // 空 = 内置精简规则；非空 = 用户改过的精简规则
         maxChars: 4200,
         itemLimit: 40,
         npcLimit: 15,
@@ -10049,6 +10051,42 @@ function initLitePanels() {
         settings.liteCleanup.staleTurns = n;
         this.value = n;
         saveSettings();
+    });
+
+    // ── 规则档：精简规则可见 / 可改 ──
+    const syncLiteRulesUI = () => {
+        settings.liteInject = settings.liteInject || {};
+        const profile = settings.liteInject.rulesProfile || 'lite';
+        $('#horae-lite-rules-profile').val(profile);
+        const builtin = getLiteSystemPrompt(detectEffectiveAiLang(settings));
+        const text = (settings.liteInject.rulesContent || '').trim() ? settings.liteInject.rulesContent : builtin;
+        const ta = $('#horae-lite-rules-text');
+        if (document.activeElement !== ta[0]) ta.val(text);
+        ta.prop('disabled', profile !== 'lite');
+        $('#horae-lite-rules-count').text(ta.val()?.length || 0);
+        $('#horae-lite-rules-reset').prop('disabled', profile !== 'lite');
+    };
+    syncLiteRulesUI();
+    $('#horae-lite-rules-profile').on('change', function () {
+        settings.liteInject = settings.liteInject || {};
+        settings.liteInject.rulesProfile = this.value === 'custom' ? 'custom' : 'lite';
+        saveSettings();
+        syncLiteRulesUI();
+        updateTokenCounter();
+    });
+    $('#horae-lite-rules-text').on('input', function () {
+        settings.liteInject = settings.liteInject || {};
+        settings.liteInject.rulesContent = this.value;
+        $('#horae-lite-rules-count').text(this.value.length);
+        saveSettingsDebounced();
+    });
+    $('#horae-lite-rules-reset').on('click', function () {
+        settings.liteInject = settings.liteInject || {};
+        settings.liteInject.rulesContent = '';
+        saveSettings();
+        syncLiteRulesUI();
+        updateTokenCounter();
+        showToast('已恢复内置精简规则', 'success');
     });
 
     // ── 同人页 ──

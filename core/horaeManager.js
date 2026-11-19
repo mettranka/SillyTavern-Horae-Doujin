@@ -3986,9 +3986,12 @@ class HoraeManager {
 
     generateSystemPromptAddition() {
         const [userName, charName] = this._getDefaultNames();
+        const _lf = this.settings?.liteInject;
+        // 反转述片段已被跳过时，其规则文本也不再注入（否则规则与数据不一致且白占 token）
+        const _skipAnti = _lf && _lf.enabled !== false && _lf.skipAntiParaphrase !== false;
         const subs = this.generateLocationMemoryPrompt() + this.generateCustomTablesPrompt() +
                      this.generateRelationshipPrompt() + this.generateMoodPrompt() +
-                     this.generateRpgPrompt() + this._generateAntiParaphrasePrompt() +
+                     this.generateRpgPrompt() + (_skipAnti ? '' : this._generateAntiParaphrasePrompt()) +
                      this._generateCustomCalendarPrompt();
         const fieldLines = this.getPromptFieldLines();
 
@@ -4008,7 +4011,10 @@ class HoraeManager {
         const liteCfg = this.settings?.liteInject;
         const rulesProfile = liteCfg?.rulesProfile || 'lite';
         if (liteCfg && liteCfg.enabled !== false && rulesProfile === 'lite') {
-            let liteText = getLiteSystemPrompt(lang)
+            const baseRules = (typeof liteCfg.rulesContent === 'string' && liteCfg.rulesContent.trim())
+                ? liteCfg.rulesContent
+                : getLiteSystemPrompt(lang);
+            let liteText = baseRules
                 .replace(/\{\{user\}\}/gi, userName)
                 .replace(/\{\{char\}\}/gi, charName);
             for (const [key, value] of Object.entries(fieldLines)) {

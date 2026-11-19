@@ -1,4 +1,4 @@
-﻿<!-- Horae 主抽屉面板 -->
+<!-- Horae 主抽屉面板 -->
 <div id="horae_drawer" class="drawer">
     <div class="drawer-toggle">
         <div id="horae_drawer_icon" class="drawer-icon fa-regular fa-clock fa-fw closedIcon interactable" data-i18n-title="tooltip.openPanel" title="Horae - Memory Engine" tabindex="0"></div>
@@ -408,6 +408,22 @@
                             <input type="number" id="horae-lite-stale-turns" class="horae-num-input" min="5" max="500" step="5">
                             <span class="horae-setting-sub-hint">回合；超过该回合数未变更且近期未提及的普通物品会被清理（重要物品保留）</span>
                         </div>
+                    </div>
+                    <div class="horae-setting-item">
+                        <label>规则档</label>
+                        <select id="horae-lite-rules-profile" class="horae-text-input">
+                            <option value="lite">精简（推荐，约 2.5k 字）</option>
+                            <option value="custom">自定义（使用「自定义提示词」里的完整版）</option>
+                        </select>
+                        <span class="horae-setting-sub-hint">精简档的内容可以在下面直接查看和修改；「自定义提示词」里的旧版仍然保留，切到「自定义」才生效。</span>
+                    </div>
+                    <div class="horae-setting-item">
+                        <label>精简规则内容</label>
+                        <textarea id="horae-lite-rules-text" class="horae-prompt-textarea" rows="10"></textarea>
+                        <div class="horae-prompt-char-count">
+                            <span id="horae-lite-rules-count">0</span> 字符
+                        </div>
+                        <button id="horae-lite-rules-reset" class="horae-small-btn">恢复内置精简规则</button>
                     </div>
                 </div>
                 <div class="horae-settings-section" style="margin-bottom:12px;">
