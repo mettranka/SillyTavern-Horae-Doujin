@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Horae-Lite dev harness — measures the real injected prompt size for old chats.
  * Usage: node dev/measure.mjs [chatFile ...]
  */
@@ -26,6 +26,8 @@ globalThis.fetch = async () => { throw new Error('fetch stub'); };
 const { horaeManager } = await import(pathToFileURL(path.join(EXT, 'core/horaeManager.js')).href);
 
 const settings = JSON.parse(fs.readFileSync(path.join(DATA, 'settings.json'), 'utf-8')).extension_settings.horae;
+settings.liteInject = { enabled: true, rulesProfile: 'lite', ...(settings.liteInject || {}) };
+settings.liteCleanup = { enabled: true, junkFilter: true, ...(settings.liteCleanup || {}) };
 
 const HEADER_LABELS = [
     '当前状态快照', '时间', '时间参考', '场景', '场景记忆', '在场', '情绪', '关系网络',
@@ -97,4 +99,12 @@ for (const file of files) {
     const s = sections(prompt);
     const order = Object.entries(s).sort((a, b) => b[1] - a[1]);
     for (const [k, v] of order) console.log(`    - ${k}: ${v}`);
+
+    // Lite 清理（黑名单机制）后的效果
+    const beforeItems = Object.keys(horaeManager.getLatestState(0).items || {}).length;
+    const prune = horaeManager.pruneItems({ staleTurns: 30, keepImportant: true });
+    const after = horaeManager.generateCompactPrompt(0);
+    const afterItems = Object.keys(horaeManager.getLatestState(0).items || {}).length;
+    console.log(`  [cleanup] purged ${prune.purged.length} stale items (${beforeItems} -> ${afterItems} remaining)`);
+    console.log(`  [cleanup] prompt ${prompt.length} -> ${after.length} chars`);
 }

@@ -26,40 +26,56 @@
 | --- | --- | --- |
 | P0 | git 基线、`dev/measure.mjs` 实测、`dev/regress.mjs` 回归 | ✅ |
 | P1 | 注入预算（物品/NPC/待办/轨迹裁剪）+ 召回段上限 + 跳过反转述重复段 | ✅ |
-| P1.5 | 精简规则档（5200 字 → 约 2600 字），默认关闭待审阅 | ⬜ |
-| P2 | 物品/待办自动清理 + 元数据 prune | ⬜ |
+| P1.5 | 精简规则档（5,059 字 → 2,542 字），`rulesProfile:'custom'` 可一键切回 | ✅ |
+| P2 | 物品垃圾过滤 + 陈旧物品清理（`_purgedItems` 黑名单，剧情再提及会自动恢复） | ✅ |
 | P3 | 删除 RPG 代码、UI 精简、渲染脏标记 | ⬜ |
-| P4 | 同人差分模块（`<horaecanon>`） | ⬜ |
-| P5 | 数值面板（`<horaestat>`，替代自定义表格做数值） | ⬜ |
+| P4 | 同人差分模块（`<horae>` 内新增 `canon:` 字段，不新增标签） | ⬜ |
+| P5 | 数值面板（`<horae>` 内新增 `stat:` 字段，替代自定义表格做数值） | ⬜ |
 | P6 | 全量回归 + 实测对比 | ⬜ |
 
-## 3. P1 实测结果（217 个旧存档，0 失败）
+## 3. 实测结果（217 个旧存档，0 失败）
 
-| 聊天 | 改前 data prompt | 改后 | 降幅 |
+| 聊天 | 改前 | 改后 | 降幅 |
 | --- | --- | --- | --- |
-| 木叶创立四人桶 - 大名杀传说 | 33,460 | 8,666 | -74% |
-| 火影忍者 2026-05-09 | 25,472 | 10,085 | -60% |
-| 权力的游戏 2026-05-13 | 25,074 | 9,238 | -63% |
-| 只剩蛇院的霍格沃茨 | 17,096 | 5,009 | -71% |
-| 全部 217 个存档合计 | 571,128 | 323,454 | -43% |
+| 木叶创立四人桶 - 大名杀传说 | 38,519（≈25.7k tok） | 11,208（≈7.5k tok） | **-71%** |
+| 只剩蛇院的霍格沃茨 | 22,155（≈14.8k tok） | 7,551（≈5.0k tok） | **-66%** |
+| 全部 217 个存档 data prompt 合计 | 571,128 | 323,454 | -43% |
 
-（含规则 5,059 字的单请求总量：38,519 → 13,725，约 2.57 万 → 0.92 万 token）
+物品清理：全库累计清理 1,919 件长期未变更物品（木叶一局 197/255）。
 
-## 4. 新增设置（`settings.liteInject`）
+## 4. 新增设置
+
+### `settings.liteInject`
 
 ```js
 {
   enabled: true,
+  rulesProfile: 'lite',        // 'lite' = 精简规则；'custom' = 用回自己的 customSystemPrompt
   maxChars: 4200,              // data prompt 字符上限（摘要优先，可超出）
-  itemLimit: 40,               // 注入物品条数
+  itemLimit: 40,
   npcLimit: 15,
   agendaLimit: 12,
-  timelineImportantLimit: 30,  // 关键/重要事件
-  timelineNormalLimit: 5,      // 一般事件
-  recallMaxChars: 1200,        // 向量召回段
-  skipAntiParaphrase: true,    // 跳过重复的最后一条用户消息
+  timelineImportantLimit: 30,
+  timelineNormalLimit: 5,
+  recallMaxChars: 1200,
+  skipAntiParaphrase: true,
 }
 ```
+
+### `settings.liteCleanup`
+
+```js
+{
+  enabled: true,
+  staleTurns: 30,        // 超过 N 楼未变更
+  keepImportant: true,   // ! / !! / 重要 / 关键 / _locked 永不清理
+  junkFilter: true,      // 纸巾/灰尘/餐具等随手物件在聚合阶段直接忽略
+  junkWords: '',         // 追加自定义垃圾关键词，逗号分隔
+}
+```
+
+清理只写 `chat[0]._purgedItems`（黑名单）和 `_purgeLog`（最多 200 条），不改任何 `message.horae_meta`；
+若 AI 之后重新记录被清理的物品，会自动移出黑名单（`_restorePurgedItemsByMeta`）。
 
 ## 5. 开发命令
 

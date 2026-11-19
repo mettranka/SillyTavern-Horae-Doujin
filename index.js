@@ -259,6 +259,7 @@ const DEFAULT_SETTINGS = {
     // Lite 注入预算：只限制“每次请求发多少”，不删除任何存档数据
     liteInject: {
         enabled: true,
+        rulesProfile: 'lite',
         maxChars: 4200,
         itemLimit: 40,
         npcLimit: 15,
@@ -266,6 +267,14 @@ const DEFAULT_SETTINGS = {
         timelineImportantLimit: 30,
         timelineNormalLimit: 5,
         skipAntiParaphrase: true,
+    },
+    // Lite 自动清理：重要物品保留，长期未变更的普通物品从聚合/注入中移除
+    liteCleanup: {
+        enabled: true,
+        staleTurns: 30,
+        keepImportant: true,
+        junkFilter: true,
+        junkWords: '',
     },
     // 角色卡设置档：把 Horae 配置随卡保存，切卡时按模式套用
     // ''=未设定（默认，不做任何处理直到用户选定）；ask=切卡时弹窗确认；auto=静默套用；badge=不弹窗只在抽屉挂提示；never=完全不处理
@@ -9859,6 +9868,35 @@ function _renderRpgHudFromSnapshot(messageEl, messageIndex, rpg) {
 /**
  * 刷新所有显示
  */
+/**
+ * Lite 自动清理：把「长期未变更 + 非重要」的物品移出聚合与注入。
+ * 只维护 chat[0]._purgedItems 黑名单，message.horae_meta 原始记录保留。
+ */
+async function _runLiteCleanup(force = false) {
+    const cfg = settings.liteCleanup || {};
+    if (cfg.enabled === false) return 0;
+    const chat = horaeManager.getChat();
+    if (!chat || chat.length <= 1) return 0;
+    if (!force && chat.length % 10 !== 0) return 0;
+
+    try {
+        const res = horaeManager.pruneItems({
+            staleTurns: Number(cfg.staleTurns) || 30,
+            keepImportant: cfg.keepImportant !== false,
+        });
+        if (res.purged.length > 0) {
+            console.log(`[Horae Lite] 已清理 ${res.purged.length} 件长期未变更的物品:`,
+                res.purged.slice(0, 20).join(', '));
+            showToast(t('toast.liteItemsPurged', { n: res.purged.length }), 'info');
+            await getContext().saveChat();
+        }
+        return res.purged.length;
+    } catch (err) {
+        console.warn('[Horae Lite] 物品清理失败:', err);
+        return 0;
+    }
+}
+
 function refreshAllDisplays() {
     buildPanelContent._affCache = null;
     enforceHiddenState();
@@ -9878,6 +9916,7 @@ const _GLOBAL_META_KEYS = [
     'autoSummaries', '_deletedNpcs', '_deletedAgendaTexts',
     'locationMemory', 'relationships', 'rpg',
     '_rpgConfigs', '_pendingScanReview', '_userAddedNpcs',
+    '_purgedItems', '_purgeLog',
 ];
 
 function _saveGlobalMeta(meta) {
@@ -20451,6 +20490,9 @@ async function onMessageReceived(messageId) {
         if (!_summaryInProgress) {
             await getContext().saveChat();
         }
+
+        // Lite：每 10 楼清理一次长期未变更的物品（黑名单机制，原始记录保留）
+        _runLiteCleanup(false).catch(err => console.warn('[Horae Lite] 周期清理失败:', err));
     } catch (err) {
         console.error(`[Horae] onMessageReceived 处理消息 #${messageId} 失败:`, err);
     }
@@ -21206,6 +21248,13 @@ async function onChatChanged() {
         renderCustomTablesList();
         renderDicePanel();
         _snapshotCurrentChatMessageRefs();
+
+        // Lite：加载聊天后按规则清理长期未变更的物品（黑名单，不删原始记录）
+        try {
+            await _runLiteCleanup(true);
+        } catch (e) {
+            console.warn('[Horae Lite] 载入清理失败:', e);
+        }
     } catch (err) {
         console.error('[Horae] onChatChanged 初始化失败:', err);
     }

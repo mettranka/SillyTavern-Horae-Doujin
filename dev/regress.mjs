@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Horae-Lite dev harness — regression over every existing chat.
  * Verifies the Lite budget never throws on legacy data and reports savings.
  * Usage: node dev/regress.mjs
@@ -29,6 +29,8 @@ const { horaeManager } = await import(pathToFileURL(path.join(EXT, 'core/horaeMa
 const { resolveLiteOptions } = await import(pathToFileURL(path.join(EXT, 'core/injectBudget.js')).href);
 
 const settings = JSON.parse(fs.readFileSync(path.join(DATA, 'settings.json'), 'utf-8')).extension_settings.horae;
+settings.liteInject = { enabled: true, rulesProfile: 'lite', ...(settings.liteInject || {}) };
+settings.liteCleanup = { enabled: true, junkFilter: true, ...(settings.liteCleanup || {}) };
 settings.liteInject = { ...resolveLiteOptions(settings), enabled: false };
 
 const files = [];
@@ -40,7 +42,7 @@ for (const dir of fs.readdirSync(CHATS, { withFileTypes: true })) {
     }
 }
 
-let ok = 0, fail = 0, totalBefore = 0, totalAfter = 0;
+let ok = 0, fail = 0, totalBefore = 0, totalAfter = 0, totalPruned = 0;
 const failures = [];
 const before = [];
 const t0 = performance.now();
@@ -63,9 +65,13 @@ for (const file of files) {
         const raw = horaeManager.generateCompactPrompt(0);
         settings.liteInject.enabled = true;
         const lite = horaeManager.generateCompactPrompt(0);
+        // Lite 清理：黑名单机制在旧存档上不能抛错
+        const prune = horaeManager.pruneItems({ staleTurns: 30, keepImportant: true });
+        const afterPrune = horaeManager.generateCompactPrompt(0);
         totalBefore += raw.length;
         totalAfter += lite.length;
-        if (raw.length > 3000) before.push([raw.length, lite.length, path.basename(file)]);
+        totalPruned += prune.purged.length;
+        if (raw.length > 3000) before.push([raw.length, afterPrune.length, path.basename(file)]);
         ok++;
     } catch (err) {
         fail++;
@@ -74,6 +80,7 @@ for (const file of files) {
 }
 
 console.log('files:', files.length, ' ok:', ok, ' fail:', fail, ` time: ${((performance.now() - t0) / 1000).toFixed(1)}s`);
+console.log('stale items purged across all chats:', totalPruned);
 if (totalBefore > 0) {
     console.log(`data prompt total: ${totalBefore} -> ${totalAfter} chars (${(100 * (1 - totalAfter / totalBefore)).toFixed(1)}% saved)`);
 }

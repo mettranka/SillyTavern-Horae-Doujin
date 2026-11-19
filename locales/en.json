@@ -599,6 +599,7 @@
         "noModelsFetched": "No models fetched",
         "noModelsFetchedCheck": "No models fetched. Check URL and API key.",
         "autoSummaryNoData": "Auto summary: Buffer messages have no Horae data. Use 'AI Smart Summary' to batch fill first.",
+        "liteItemsPurged": "Purged {{n}} stale minor items (important items kept, original records untouched)",
         "autoSummaryWarning": "Auto summary warning: {{parts}}. Use 'AI Smart Summary' to fill before enabling, otherwise summary/vector accuracy degrades.",
         "autoSummaryEmpty": "Auto summary: AI returned empty",
         "autoSummaryCleanedEmpty": "Auto summary: Content empty after tag cleanup",

@@ -599,6 +599,7 @@
         "noModelsFetched": "未获取到模型列表",
         "noModelsFetchedCheck": "未获取到模型列表，请检查地址和密钥",
         "autoSummaryNoData": "自动总结：缓冲区消息完全没有 Horae 数据，建议先用「AI智能补全」批量补全。",
+        "liteItemsPurged": "已清理 {{n}} 件长期未变更的普通物品（重要物品保留，原始记录未被删除）",
         "autoSummaryWarning": "自动总结提示：{{parts}}。建议用「AI智能补全」补全后再开启，否则总结/向量精度受损。",
         "autoSummaryEmpty": "自动总结：AI返回为空",
         "autoSummaryCleanedEmpty": "自动总结：清洗标签后内容为空",

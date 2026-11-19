@@ -7,6 +7,7 @@ import { parseStoryDate, calculateRelativeTime, calculateDetailedRelativeTime, g
 import { detectEffectiveAiLangIsZh, detectEffectiveAiLang } from './i18n.js';
 import { getPromptDefaultSync } from './promptDefaults.js';
 import { applyInjectBudget, resolveLiteOptions } from './injectBudget.js';
+import { getLiteSystemPrompt } from './liteSystemPrompt.js';
 
 /**
  * @typedef {Object} HoraeTimestamp
@@ -107,6 +108,31 @@ function findExistingItemByBaseName(stateItems, newName) {
     return null;
 }
 
+/**
+ * 无意义物品关键词（Lite）。
+ * 只有在「没有重要标记、没有实质描述」时才判定为垃圾，避免误杀“石头/木棍”这类道具。
+ */
+const JUNK_ITEM_WORDS = [
+    '纸巾', '面巾纸', '餐巾纸', '卫生纸', '餐巾', '水杯', '杯子', '茶杯', '酒杯', '纸杯',
+    '盘子', '碟子', '碗', '筷子', '勺子', '叉子', '吸管', '桌布',
+    '空气', '灰尘', '泥土', '沙子', '石子', '石头', '树叶', '树枝', '木棍', '杂草',
+    '垃圾', '纸片', '布片', '木屑', '残渣', '剩饭', '剩菜', '空瓶', '毛发', '指甲',
+    '烟灰', '灰烬', '水渍', '脚印', '影子', '阳光', '月光', '污渍', '口水',
+];
+
+export function isJunkItem(name, info, extraWords = []) {
+    if (!info || typeof info !== 'object') return false;
+    const imp = String(info.importance || '');
+    if (imp === '!' || imp === '!!' || imp === '重要' || imp === '关键' || imp === '關鍵') return false;
+    if (info._locked) return false;
+    // 有实质描述 = 有剧情意义，不做垃圾判定
+    if (typeof info.description === 'string' && info.description.trim().length >= 8) return false;
+    const base = getItemBaseName(String(name || '')).toLowerCase();
+    if (!base) return false;
+    const words = JUNK_ITEM_WORDS.concat(Array.isArray(extraWords) ? extraWords : []);
+    return words.some(w => w && base.includes(String(w).toLowerCase()));
+}
+
 /** Horae 管理器 */
 class HoraeManager {
     constructor() {
@@ -193,7 +219,17 @@ class HoraeManager {
         const state = createEmptyMeta();
         state._previousLocation = '';
         const end = Math.max(0, chat.length - skipLast);
-        
+
+        // Lite 清理：被用户/规则清除的物品不再参与聚合；无意义物品在源头过滤
+        const purgedItems = new Set(
+            (chat[0]?.horae_meta?._purgedItems || []).map(n => getItemBaseName(String(n)).toLowerCase())
+        );
+        const cleanupCfg = this.settings?.liteCleanup || {};
+        const junkFilter = cleanupCfg.junkFilter !== false;
+        const extraJunkWords = typeof cleanupCfg.junkWords === 'string'
+            ? cleanupCfg.junkWords.split(/[,，\s]+/).filter(Boolean)
+            : [];
+
         for (let i = 0; i < end; i++) {
             const meta = chat[i].horae_meta;
             if (!meta) continue;
@@ -232,7 +268,11 @@ class HoraeManager {
                     // 纯个体量词 → 去掉
                     name = name.replace(new RegExp(`[\\(（][${COUNTING_CLASSIFIERS}][\\)）]$`), '').trim();
                     // 度量/容器单位保留
-                    
+
+                    // Lite：已清理 / 无意义物品不参与聚合
+                    if (purgedItems.has(getItemBaseName(name).toLowerCase())) continue;
+                    if (junkFilter && isJunkItem(name, newInfo, extraJunkWords)) continue;
+
                     // 数量为0视为消耗，自动删除
                     const zeroMatch = name.match(/[\(（]0[a-zA-Z\u4e00-\u9fff]*[\)）]$/);
                     if (zeroMatch) {
@@ -506,6 +546,108 @@ class HoraeManager {
         }
         if (yearDiff <= 0) return { display: original, original, changed: false };
         return { display: String(ageNum + yearDiff), original, changed: true };
+    }
+
+    /**
+     * Lite 物品清理：把「长期未变更 + 近期正文未提及 + 非重要」的物品加入 chat[0]._purgedItems 黑名单。
+     * 只影响聚合与注入，不删除任何 message.horae_meta 里的原始记录。
+     * @returns {{purged: string[], scanned: number}}
+     */
+    pruneItems(options = {}) {
+        const chat = this.getChat();
+        if (!Array.isArray(chat) || chat.length <= 1) return { purged: [], scanned: 0 };
+
+        const staleTurns = Math.max(1, Number(options.staleTurns) || 30);
+        const recentWindow = Math.max(1, Number(options.recentWindow) || 20);
+        const keepImportant = options.keepImportant !== false;
+        const cutoff = chat.length - staleTurns;
+
+        // 近期正文：用于判断“虽然没更新，但剧情里还在提”
+        const recentStart = Math.max(0, chat.length - recentWindow);
+        let recentText = '';
+        for (let i = recentStart; i < chat.length; i++) {
+            if (chat[i]?.mes) recentText += String(chat[i].mes).toLowerCase() + '\n';
+        }
+
+        // 逐楼层扫描：记录每个物品最后一次出现的位置
+        const lastSeen = new Map(); // baseNameLower -> { name, idx, info }
+        for (let i = 0; i < chat.length; i++) {
+            const meta = chat[i]?.horae_meta;
+            if (!meta) continue;
+            if (meta.items) {
+                for (const [name, info] of Object.entries(meta.items)) {
+                    if (!info || typeof info !== 'object') continue;
+                    const base = getItemBaseName(name).toLowerCase();
+                    lastSeen.set(base, { name, idx: i, info });
+                }
+            }
+            if (Array.isArray(meta.deletedItems)) {
+                for (const deleted of meta.deletedItems) {
+                    lastSeen.delete(getItemBaseName(String(deleted)).toLowerCase());
+                }
+            }
+        }
+
+        const first = chat[0];
+        if (!first.horae_meta) first.horae_meta = createEmptyMeta();
+        const meta0 = first.horae_meta;
+        if (!Array.isArray(meta0._purgedItems)) meta0._purgedItems = [];
+        const purgedSet = new Set(meta0._purgedItems.map(n => getItemBaseName(String(n)).toLowerCase()));
+
+        const purged = [];
+        for (const [base, entry] of lastSeen) {
+            if (purgedSet.has(base)) continue;
+            const info = entry.info;
+            if (keepImportant && (info.importance === '!' || info.importance === '!!'
+                || info.importance === '重要' || info.importance === '关键' || info.importance === '關鍵'
+                || info._locked)) continue;
+            if (entry.idx > cutoff) continue;
+            // 近期正文里还在出现 → 仍在使用，不清
+            if (base.length >= 2 && recentText.includes(base)) continue;
+            purged.push(entry.name);
+            meta0._purgedItems.push(getItemBaseName(entry.name));
+            purgedSet.add(base);
+        }
+
+        if (purged.length > 0) {
+            const log = Array.isArray(meta0._purgeLog) ? meta0._purgeLog : (meta0._purgeLog = []);
+            const turn = chat.length;
+            for (const name of purged) log.push({ turn, name, reason: 'stale', at: Date.now() });
+            if (log.length > 200) meta0._purgeLog = log.slice(-200);
+            // 黑名单本身也要有上限，避免无限增长
+            if (meta0._purgedItems.length > 600) {
+                meta0._purgedItems = meta0._purgedItems.slice(-600);
+            }
+        }
+
+        return { purged, scanned: lastSeen.size };
+    }
+
+    /** 恢复被清理的物品（按名称关键词移除黑名单） */
+    restorePurgedItems(keyword) {
+        const chat = this.getChat();
+        const meta0 = chat?.[0]?.horae_meta;
+        if (!meta0 || !Array.isArray(meta0._purgedItems)) return 0;
+        const kw = String(keyword || '').toLowerCase();
+        if (!kw) return 0;
+        const before = meta0._purgedItems.length;
+        meta0._purgedItems = meta0._purgedItems.filter(n => !String(n).toLowerCase().includes(kw));
+        return before - meta0._purgedItems.length;
+    }
+
+    /** AI 重新记录某件已清理的物品时，自动解除黑名单（说明剧情又用上了） */
+    _restorePurgedItemsByMeta(meta) {
+        const items = meta?.items;
+        if (!items || typeof items !== 'object') return 0;
+        const meta0 = this.getChat()?.[0]?.horae_meta;
+        if (!meta0?._purgedItems?.length) return 0;
+
+        const mentioned = new Set(Object.keys(items).map(n => getItemBaseName(String(n)).toLowerCase()));
+        const before = meta0._purgedItems.length;
+        meta0._purgedItems = meta0._purgedItems.filter(n => !mentioned.has(getItemBaseName(String(n)).toLowerCase()));
+        const restored = before - meta0._purgedItems.length;
+        if (restored > 0) console.log(`[Horae Lite] 剧情重新提及 ${restored} 件已清理物品，已自动恢复`);
+        return restored;
     }
 
     /** 通过ID查找物品 */
@@ -3096,6 +3238,9 @@ class HoraeManager {
             }
             
             this.setMessageMeta(messageIndex, newMeta);
+
+            // Lite：AI 重新记录某个已被清理的物品 → 自动解除黑名单（剧情重新用上了）
+            this._restorePurgedItemsByMeta(newMeta);
             
             // RPG 数据：合并到 chat[0].horae_meta.rpg
             if (newMeta._rpgChanges) {
@@ -3528,6 +3673,19 @@ class HoraeManager {
                      this.generateRpgPrompt() + this._generateAntiParaphrasePrompt() +
                      this._generateCustomCalendarPrompt();
         const fieldLines = this.getPromptFieldLines();
+
+        // Lite 规则档：默认使用精简版；rulesProfile = 'custom' 可切回用户自己的长提示词
+        const liteCfg = this.settings?.liteInject;
+        const rulesProfile = liteCfg?.rulesProfile || 'lite';
+        if (liteCfg && liteCfg.enabled !== false && rulesProfile === 'lite') {
+            let liteText = getLiteSystemPrompt(this._getAiOutputLang())
+                .replace(/\{\{user\}\}/gi, userName)
+                .replace(/\{\{char\}\}/gi, charName);
+            for (const [key, value] of Object.entries(fieldLines)) {
+                liteText = liteText.replace(new RegExp(`\\$\\{${key}\\}`, 'g'), value);
+            }
+            return liteText + subs;
+        }
 
         if (this.settings?.customSystemPrompt) {
             let custom = this.settings.customSystemPrompt
