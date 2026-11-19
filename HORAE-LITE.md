@@ -1,0 +1,70 @@
+# Horae Lite 改造方案（进行中）
+
+> 目标：**注入更轻、模块更少、记忆不变**，并补上「同人差分」与「数值面板」。
+> 硬约束：**旧聊天记录 100% 兼容**——只新增可选字段，不改写、不迁移、不删除既有数据。
+
+## 0. 已确认的决策
+
+| 决策点 | 选择 |
+| --- | --- |
+| 改造位置 | 原地修改 `data/default-user/extensions/SillyTavern-Horae`，git 管理，每阶段一个 commit |
+| 物品清理 | 直接删除（通过 `_purgedItems` 黑名单实现，日志可追溯） |
+| 数值面板 | 用户定义键，AI 只能更新，不允许自动建键 |
+| RPG | 彻底删除代码（存档里的 `rpg` 字段保留，不丢数据） |
+
+## 1. 兼容契约（每次提交都必须满足）
+
+1. `message.horae_meta` 与 `chat[0].horae_meta` 的既有字段名、含义、结构不变。
+2. 旧标签（`<horae>` / `<horaeevent>` / `<horaetable>` / `<horaerpg>`）仍然被解析或安全忽略，绝不因“代码删了”而把原文漏进正文。
+3. 旧摘要、事件、向量索引、NPC、物品原样可读；新模块字段缺省 = 空。
+4. `dev/regress.mjs` 跑全部 `data/default-user/chats/**/*.jsonl`：必须 0 失败。
+5. 设置项只增不删；旧 `extension_settings.horae` 继续生效。
+
+## 2. 阶段与状态
+
+| 阶段 | 内容 | 状态 |
+| --- | --- | --- |
+| P0 | git 基线、`dev/measure.mjs` 实测、`dev/regress.mjs` 回归 | ✅ |
+| P1 | 注入预算（物品/NPC/待办/轨迹裁剪）+ 召回段上限 + 跳过反转述重复段 | ✅ |
+| P1.5 | 精简规则档（5200 字 → 约 2600 字），默认关闭待审阅 | ⬜ |
+| P2 | 物品/待办自动清理 + 元数据 prune | ⬜ |
+| P3 | 删除 RPG 代码、UI 精简、渲染脏标记 | ⬜ |
+| P4 | 同人差分模块（`<horaecanon>`） | ⬜ |
+| P5 | 数值面板（`<horaestat>`，替代自定义表格做数值） | ⬜ |
+| P6 | 全量回归 + 实测对比 | ⬜ |
+
+## 3. P1 实测结果（217 个旧存档，0 失败）
+
+| 聊天 | 改前 data prompt | 改后 | 降幅 |
+| --- | --- | --- | --- |
+| 木叶创立四人桶 - 大名杀传说 | 33,460 | 8,666 | -74% |
+| 火影忍者 2026-05-09 | 25,472 | 10,085 | -60% |
+| 权力的游戏 2026-05-13 | 25,074 | 9,238 | -63% |
+| 只剩蛇院的霍格沃茨 | 17,096 | 5,009 | -71% |
+| 全部 217 个存档合计 | 571,128 | 323,454 | -43% |
+
+（含规则 5,059 字的单请求总量：38,519 → 13,725，约 2.57 万 → 0.92 万 token）
+
+## 4. 新增设置（`settings.liteInject`）
+
+```js
+{
+  enabled: true,
+  maxChars: 4200,              // data prompt 字符上限（摘要优先，可超出）
+  itemLimit: 40,               // 注入物品条数
+  npcLimit: 15,
+  agendaLimit: 12,
+  timelineImportantLimit: 30,  // 关键/重要事件
+  timelineNormalLimit: 5,      // 一般事件
+  recallMaxChars: 1200,        // 向量召回段
+  skipAntiParaphrase: true,    // 跳过重复的最后一条用户消息
+}
+```
+
+## 5. 开发命令
+
+```powershell
+node dev/measure.mjs          # 指定聊天，看注入构成
+node dev/regress.mjs          # 全部旧存档回归，必须 0 fail
+git log --oneline             # 每阶段一个 commit，可单独 revert
+```

@@ -6,6 +6,7 @@
 import { parseStoryDate, calculateRelativeTime, calculateDetailedRelativeTime, generateTimeReference, formatRelativeTime, formatFullDateTime, getRelativeTimeMeta, setCustomCalendar } from '../utils/timeUtils.js';
 import { detectEffectiveAiLangIsZh, detectEffectiveAiLang } from './i18n.js';
 import { getPromptDefaultSync } from './promptDefaults.js';
+import { applyInjectBudget, resolveLiteOptions } from './injectBudget.js';
 
 /**
  * @typedef {Object} HoraeTimestamp
@@ -587,8 +588,58 @@ class HoraeManager {
         return { monthIds, total };
     }
 
-    /** 生成紧凑的上下文注入内容（skipLast: swipe时跳过末尾N条消息） */
+    /**
+     * 生成注入内容（对外入口）——先按原逻辑拼装，再套用 Lite 预算裁剪。
+     * 裁剪只影响“本次发送什么”，不会修改任何存档数据。
+     */
     generateCompactPrompt(skipLast = 0) {
+        const raw = this._generateCompactPromptRaw(skipLast);
+        const lite = resolveLiteOptions(this.settings || {});
+        if (!lite.enabled || !raw) return raw;
+
+        try {
+            const limited = applyInjectBudget(raw, {
+                lite,
+                present: this._latestPresentCharacters(skipLast),
+                pinned: Array.isArray(this.settings?.pinnedNpcs) ? this.settings.pinnedNpcs : [],
+                note: (kind, n) => this._liteOmitNote(kind, n),
+            });
+            this._lastInjectOmitted = limited.omitted || {};
+            this._lastInjectChars = limited.chars;
+            return limited.text;
+        } catch (err) {
+            console.warn('[Horae] 注入预算裁剪失败，回退原始文本:', err);
+            return raw;
+        }
+    }
+
+    /** 最近一条 AI 楼层的在场角色（避免为了裁剪再跑一次全量 getLatestState） */
+    _latestPresentCharacters(skipLast = 0) {
+        const chat = this.getChat();
+        const end = Math.max(0, chat.length - skipLast);
+        for (let i = end - 1; i >= 0; i--) {
+            const chars = chat[i]?.horae_meta?.scene?.characters_present;
+            if (Array.isArray(chars) && chars.length > 0) return chars;
+        }
+        return [];
+    }
+
+    _liteOmitNote(kind, n) {
+        const lang = this._getAiOutputLang();
+        const zh = lang === 'zh-CN' || lang === 'zh-TW';
+        const labels = {
+            item: ['物品', 'items'],
+            npc: ['NPC', 'NPCs'],
+            agenda: ['待办', 'agenda'],
+            important: ['事件', 'events'],
+            normal: ['事件', 'events'],
+        };
+        const [z, e] = labels[kind] || ['', ''];
+        return zh ? `…（${z} +${n}，面板可查）` : `…(+${n} ${e} more, see panel)`;
+    }
+
+    /** 生成紧凑的上下文注入内容（skipLast: swipe时跳过末尾N条消息） */
+    _generateCompactPromptRaw(skipLast = 0) {
         const state = this.getLatestState(skipLast);
         const lines = [];
 

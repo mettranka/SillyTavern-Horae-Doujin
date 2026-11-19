@@ -11,6 +11,7 @@ import { getSlideToggleOptions, saveSettingsDebounced, eventSource, event_types,
 import { slideToggle } from '/lib.js';
 
 import { horaeManager, createEmptyMeta, getItemBaseName } from './core/horaeManager.js';
+import { capTextToBudget } from './core/injectBudget.js';
 import { vectorManager } from './core/vectorManager.js';
 import { calculateRelativeTime, calculateDetailedRelativeTime, formatRelativeTime, generateTimeReference, getCurrentSystemTime, formatStoryDate, formatFullDateTime, parseStoryDate } from './utils/timeUtils.js';
 import { t, tForLang, initI18n, getLanguage, isZhLocale, setLanguage, detectEffectiveAiLangIsZh, detectEffectiveAiLang } from './core/i18n.js';
@@ -255,6 +256,17 @@ const DEFAULT_SETTINGS = {
     vectorStripTags: '',
     vectorQueryRewriteEnabled: false,    // 多角度 Query 重写；默认关，强制走辅助 API 避免阻塞主回合
     vectorQueryRewriteSystemPrompt: '',  // 自定义重写提示词（空=使用默认按语言加载）
+    // Lite 注入预算：只限制“每次请求发多少”，不删除任何存档数据
+    liteInject: {
+        enabled: true,
+        maxChars: 4200,
+        itemLimit: 40,
+        npcLimit: 15,
+        agendaLimit: 12,
+        timelineImportantLimit: 30,
+        timelineNormalLimit: 5,
+        skipAntiParaphrase: true,
+    },
     // 角色卡设置档：把 Horae 配置随卡保存，切卡时按模式套用
     // ''=未设定（默认，不做任何处理直到用户选定）；ask=切卡时弹窗确认；auto=静默套用；badge=不弹窗只在抽屉挂提示；never=完全不处理
     cardProfileMode: '',
@@ -20929,6 +20941,7 @@ async function onPromptReady(eventData) {
 
     try {
         const chat = horaeManager.getChat();
+        const liteCfg = (settings && typeof settings.liteInject === 'object' && settings.liteInject) || {};
 
         // 发送前：可选补全上一条AI楼层的时间线
         await _autoFillPreviousAiTimelineBeforeInjection(chat);
@@ -20983,6 +20996,11 @@ async function onPromptReady(eventData) {
                     promptCoveredChatIndices,
                     aiTaskFn
                 );
+                // Lite：召回段同样受预算约束，避免全文召回把上下文顶爆
+                if (liteCfg.enabled !== false && recallPrompt) {
+                    const recallCap = Math.max(200, Number(liteCfg.recallMaxChars) || 1200);
+                    recallPrompt = capTextToBudget(recallPrompt, recallCap, () => '…（召回已截断）');
+                }
                 console.log(`[Horae] 向量召回结果: ${recallPrompt ? recallPrompt.length + ' 字符' : '空'}`);
             } catch (err) {
                 console.error('[Horae] 向量召回失败:', err);
@@ -20991,8 +21009,11 @@ async function onPromptReady(eventData) {
 
         const rulesPrompt = horaeManager.generateSystemPromptAddition();
 
+        // Lite：反转述片段与上下文中的用户消息高度重复（最多 2000 字/回合），默认跳过
+        const skipAntiParaphrase = liteCfg.enabled !== false && liteCfg.skipAntiParaphrase !== false;
+
         let antiParaRef = '';
-        if (settings.antiParaphraseMode && chat?.length) {
+        if (!skipAntiParaphrase && settings.antiParaphraseMode && chat?.length) {
             for (let i = chat.length - 1; i >= 0; i--) {
                 const m = chat[i];
                 if (!m?.is_user || !m.mes) continue;
