@@ -772,51 +772,6 @@ function _normalizeVectorRecallPresetsInPlace() {
     return changed;
 }
 
-function _normalizeRpgBarConfigInPlace() {
-    if (!Array.isArray(settings.rpgBarConfig)) {
-        settings.rpgBarConfig = [];
-        return true;
-    }
-    let changed = false;
-    settings.rpgBarConfig = settings.rpgBarConfig.map((bar, idx) => {
-        const fallback = DEFAULT_SETTINGS.rpgBarConfig[idx] || {};
-        const clean = {
-            key: String(bar?.key || fallback.key || `bar${idx + 1}`).trim().toLowerCase().replace(/[^a-z0-9_]/g, '') || `bar${idx + 1}`,
-            name: String(bar?.name || fallback.name || bar?.key || `BAR${idx + 1}`).trim(),
-            color: bar?.color || fallback.color || '#a78bfa',
-            min: Number.isFinite(parseInt(bar?.min, 10)) ? parseInt(bar.min, 10) : (fallback.min ?? 0),
-            max: Number.isFinite(parseInt(bar?.max, 10)) ? parseInt(bar.max, 10) : (fallback.max ?? 9999),
-            defaultMax: Number.isFinite(parseInt(bar?.defaultMax, 10)) ? parseInt(bar.defaultMax, 10) : (fallback.defaultMax ?? 100),
-            required: bar?.required !== false,
-            desc: String(bar?.desc || fallback.desc || '').trim(),
-        };
-        if (clean.max <= clean.min) clean.max = clean.min + 1;
-        clean.defaultMax = Math.min(clean.max, Math.max(clean.min + 1, clean.defaultMax));
-        if (JSON.stringify(clean) !== JSON.stringify(bar)) changed = true;
-        return clean;
-    });
-    return changed;
-}
-
-function _ensureLocalizedRpgDefaults({ force = false } = {}) {
-    if (!_i18nReady) return false;
-    let changed = false;
-    if (force || !Array.isArray(settings.rpgBarConfig) || !settings.rpgBarConfig.length) {
-        settings.rpgBarConfig = _getDefaultRpgBarConfig();
-        changed = true;
-    }
-    if (force || !Array.isArray(settings.rpgAttributeConfig) || !settings.rpgAttributeConfig.length) {
-        settings.rpgAttributeConfig = _getDefaultRpgAttrConfig();
-        changed = true;
-    }
-    if (force || !Array.isArray(settings.equipmentTemplates) || !settings.equipmentTemplates.length) {
-        settings.equipmentTemplates = _getDefaultEquipTemplates();
-        settings._equipmentTemplateV2Migrated = true;
-        changed = true;
-    }
-    return changed;
-}
-
 function _normalizeEquipSlot(slot, idx = 0) {
     const name = String(slot?.name || '').trim();
     if (!name) return null;
@@ -859,35 +814,8 @@ function _normalizeEquipTemplate(tpl, idx = 0) {
     return clean;
 }
 
-function _normalizeRpgEquipmentTemplatesInPlace() {
-    if (!Array.isArray(settings.equipmentTemplates)) {
-        settings.equipmentTemplates = [];
-        return true;
-    }
-    let normalized = settings.equipmentTemplates.map(_normalizeEquipTemplate).filter(Boolean);
-    let changed = JSON.stringify(normalized) !== JSON.stringify(settings.equipmentTemplates);
-    if (_i18nReady && !settings._equipmentTemplateV2Migrated) {
-        const hasOverlap = (tpl, list) => {
-            const keys = new Set(_getEquipTemplateMatchAliases(tpl));
-            return list.some(existing => _getEquipTemplateMatchAliases(existing).some(k => keys.has(k)));
-        };
-        for (const tpl of _getDefaultEquipTemplates().map(_normalizeEquipTemplate).filter(Boolean)) {
-            if (!hasOverlap(tpl, normalized)) {
-                normalized.push(tpl);
-                changed = true;
-            }
-        }
-        settings._equipmentTemplateV2Migrated = true;
-        changed = true;
-    }
-    settings.equipmentTemplates = normalized;
-    return changed;
-}
-
 function _normalizeRpgSettingsInPlace() {
     let changed = false;
-    if (_normalizeRpgBarConfigInPlace()) changed = true;
-    if (_normalizeRpgEquipmentTemplatesInPlace()) changed = true;
     if (typeof settings.rpgStrictPresentOnly !== 'boolean') {
         settings.rpgStrictPresentOnly = false;
         changed = true;
@@ -1041,18 +969,6 @@ function _migrateAuxApiSettings(saved = {}) {
 }
 
 /** 迁移旧版属性配置到 DND 六维 */
-function _migrateAttrConfig() {
-    const cfg = settings.rpgAttributeConfig;
-    if (!cfg || !Array.isArray(cfg)) return;
-    const oldKeys = cfg.map(a => a.key).sort().join(',');
-    // 旧版默认值（4维: con,int,spr,str）
-    if (oldKeys === 'con,int,spr,str' && cfg.length === 4) {
-        settings.rpgAttributeConfig = _getDefaultRpgAttrConfig();
-        saveSettings();
-        console.log('[Horae] 已自动迁移属性面板配置到 DND 六维');
-    }
-}
-
 function saveSettings(options = {}) {
     if (_pendingExternalSettings) return;
     _normalizePromptTextFields(settings, PROMPT_SETTING_KEYS);
@@ -4659,7 +4575,6 @@ function updateItemsDisplay() {
                     <div class="horae-full-item-location">${positionStr}</div>
                     ${descHtml}
                 </div>
-                ${(settings.rpgMode && settings.sendRpgEquipment) ? `<button class="horae-item-equip-btn" data-item-name="${name}" title="${t('ui.equipToChar')}"><i class="fa-solid fa-shirt"></i></button>` : ''}
                 <button class="horae-item-lock-btn" data-item-name="${name}" title="${lockTitle}" style="opacity:${isLocked ? '1' : '0.35'}">
                     <i class="fa-solid ${lockIcon}"></i>
                 </button>
@@ -6670,13 +6585,6 @@ function bindItemsEvents() {
         });
     });
 
-    document.querySelectorAll('.horae-item-equip-btn').forEach(btn => {
-        btn.addEventListener('click', (e) => {
-            e.stopPropagation();
-            _openEquipItemDialog(btn.dataset.itemName);
-        });
-    });
-
     document.querySelectorAll('.horae-item-lock-btn').forEach(btn => {
         btn.addEventListener('click', (e) => {
             e.stopPropagation();
@@ -6835,106 +6743,6 @@ function _findExistingEquipAttrs(itemName) {
 
 /**
  * 打开装备穿戴对话框：选角色 → 选格位 → 穿戴
- */
-function _openEquipItemDialog(itemName) {
-    const cfgMap = _getEqConfigMap();
-    const perChar = cfgMap.perChar || {};
-    const candidates = Object.entries(perChar).filter(([, cfg]) => cfg.slots?.length > 0);
-    if (!candidates.length) {
-        showToast(t('toast.noEquipChars'), 'warning');
-        return;
-    }
-    const state = horaeManager.getLatestState();
-    const itemInfo = state.items?.[itemName];
-    if (!itemInfo) return;
-
-    const modal = document.createElement('div');
-    modal.className = 'horae-modal';
-
-    let bodyHtml = `<div class="horae-edit-field"><label>${t('label.selectCharacter')}</label><select id="horae-equip-char">`;
-    for (const [owner] of candidates) {
-        bodyHtml += `<option value="${escapeHtml(owner)}">${escapeHtml(owner)}</option>`;
-    }
-    bodyHtml += `</select></div>`;
-    bodyHtml += `<div class="horae-edit-field"><label>${t('label.selectSlot')}</label><select id="horae-equip-slot"></select></div>`;
-    bodyHtml += `<div id="horae-equip-conflict" style="color:#ef4444;font-size:.85em;margin-top:4px;display:none;"></div>`;
-
-    modal.innerHTML = `
-        <div class="horae-modal-content" style="max-width:400px;width:92vw;box-sizing:border-box;">
-            <div class="horae-modal-header"><h3>${t('modal.addEquipment')}</h3></div>
-            <div class="horae-modal-body">${bodyHtml}</div>
-            <div class="horae-modal-footer">
-                <button id="horae-equip-ok" class="horae-btn primary">${t('common.confirm')}</button>
-                <button id="horae-equip-cancel" class="horae-btn">${t('common.cancel')}</button>
-            </div>
-        </div>`;
-    document.body.appendChild(modal);
-    preventModalBubble(modal);
-
-    const charSel = modal.querySelector('#horae-equip-char');
-    const slotSel = modal.querySelector('#horae-equip-slot');
-    const conflictDiv = modal.querySelector('#horae-equip-conflict');
-
-    const _updateSlots = () => {
-        const owner = charSel.value;
-        const cfg = perChar[owner];
-        if (!cfg?.slots?.length) { slotSel.innerHTML = `<option>${t('levels.none')}</option>`; return; }
-        const eqValues = _getEqValues();
-        const ownerEq = eqValues[owner] || {};
-        slotSel.innerHTML = cfg.slots.map(s => {
-            const cur = (ownerEq[s.name] || []).length;
-            const max = s.maxCount ?? 1;
-            return `<option value="${escapeHtml(s.name)}">${escapeHtml(s.name)} (${cur}/${max})</option>`;
-        }).join('');
-        _checkConflict();
-    };
-
-    const _checkConflict = () => {
-        const owner = charSel.value;
-        const slotName = slotSel.value;
-        const cfg = perChar[owner];
-        const slotCfg = cfg?.slots?.find(s => s.name === slotName);
-        const max = slotCfg?.maxCount ?? 1;
-        const eqValues = _getEqValues();
-        const existing = eqValues[owner]?.[slotName] || [];
-        if (existing.length >= max) {
-            const oldest = existing[0];
-            conflictDiv.style.display = '';
-            conflictDiv.textContent = t('toast.slotConflict', { slot: slotName, max, oldest: oldest.name });
-        } else {
-            conflictDiv.style.display = 'none';
-        }
-    };
-
-    charSel.addEventListener('change', _updateSlots);
-    slotSel.addEventListener('change', _checkConflict);
-    _updateSlots();
-
-    modal.querySelector('#horae-equip-ok').onclick = () => {
-        const owner = charSel.value;
-        const slotName = slotSel.value;
-        if (!owner || !slotName) return;
-        const cfg = perChar[owner];
-        const slotCfg = cfg?.slots?.find(s => s.name === slotName);
-        const max = slotCfg?.maxCount ?? 1;
-        const eqValues = _getEqValues();
-        const existing = eqValues[owner]?.[slotName] || [];
-        const replaced = existing.length >= max ? existing[0] : null;
-
-        _equipItemToChar(itemName, owner, slotName, replaced);
-        modal.remove();
-        updateItemsDisplay();
-        renderEquipmentValues();
-        _bindEquipmentEvents();
-        updateAllRpgHuds();
-        showToast(t('toast.itemEquipped', { item: itemName, owner, slot: slotName }), 'success');
-    };
-
-    modal.querySelector('#horae-equip-cancel').onclick = () => modal.remove();
-}
-
-/**
- * 进入多选模式
  */
 function enterMultiSelectMode(initialItem) {
     itemsMultiSelectMode = true;
@@ -7258,135 +7066,6 @@ function injectDiceToChat(text) {
 }
 
 let _diceAbort = null;
-function renderDicePanel() {
-    if (_diceAbort) { _diceAbort.abort(); _diceAbort = null; }
-    const existing = document.getElementById('horae-rpg-dice-panel');
-    if (existing) existing.remove();
-    if (!settings.rpgMode || !settings.rpgDiceEnabled) return;
-
-    _diceAbort = new AbortController();
-    const sig = _diceAbort.signal;
-
-    const btns = RPG_DICE_TYPES.map(d =>
-        `<button class="horae-rpg-dice-btn" data-faces="${d.faces}">${d.label}</button>`
-    ).join('');
-
-    const html = `
-        <div id="horae-rpg-dice-panel" class="horae-rpg-dice-panel">
-            <div class="horae-rpg-dice-toggle" title="${t('tooltip.diceDraggable')}">
-                <i class="fa-solid fa-dice-d20"></i>
-            </div>
-            <div class="horae-rpg-dice-body" style="display:none;">
-                <div class="horae-rpg-dice-types">${btns}</div>
-                <div class="horae-rpg-dice-config">
-                    <label>${t('ui.diceCount')}<input type="number" id="horae-dice-count" value="1" min="1" max="20" class="horae-rpg-dice-input"></label>
-                    <label>${t('ui.diceMod')}<input type="number" id="horae-dice-mod" value="0" min="-99" max="99" class="horae-rpg-dice-input"></label>
-                </div>
-                <div class="horae-rpg-dice-result" id="horae-dice-result"></div>
-                <button id="horae-dice-inject" class="horae-rpg-dice-inject" style="display:none;">
-                    <i class="fa-solid fa-paper-plane"></i> ${t('ui.diceInject')}
-                </button>
-            </div>
-        </div>
-    `;
-
-    const wrapper = document.createElement('div');
-    wrapper.innerHTML = html.trim();
-    document.body.appendChild(wrapper.firstChild);
-
-    const panel = document.getElementById('horae-rpg-dice-panel');
-    if (!panel) return;
-
-    _applyDicePos(panel);
-
-    let lastResult = null;
-    let selectedFaces = 20;
-
-    // ---- 拖拽逻辑（mouse + touch 双端通用） ----
-    const toggle = panel.querySelector('.horae-rpg-dice-toggle');
-    let dragging = false, dragMoved = false, startX = 0, startY = 0, origLeft = 0, origTop = 0;
-
-    function onDragStart(e) {
-        const ev = e.touches ? e.touches[0] : e;
-        dragging = true; dragMoved = false;
-        startX = ev.clientX; startY = ev.clientY;
-        const rect = panel.getBoundingClientRect();
-        origLeft = rect.left; origTop = rect.top;
-        panel.style.transition = 'none';
-    }
-    function onDragMove(e) {
-        if (!dragging) return;
-        const ev = e.touches ? e.touches[0] : e;
-        const dx = ev.clientX - startX, dy = ev.clientY - startY;
-        if (!dragMoved && (Math.abs(dx) > 4 || Math.abs(dy) > 4)) {
-            dragMoved = true;
-            // 首次移动时移除居中 transform，切换为绝对像素定位
-            if (!panel.classList.contains('horae-dice-placed')) {
-                panel.style.left = origLeft + 'px';
-                panel.style.top = origTop + 'px';
-                panel.classList.add('horae-dice-placed');
-            }
-        }
-        if (!dragMoved) return;
-        e.preventDefault();
-        let nx = origLeft + dx, ny = origTop + dy;
-        const vw = window.innerWidth, vh = window.innerHeight;
-        nx = Math.max(0, Math.min(nx, vw - 48));
-        ny = Math.max(0, Math.min(ny, vh - 48));
-        panel.style.left = nx + 'px';
-        panel.style.top = ny + 'px';
-    }
-    function onDragEnd() {
-        if (!dragging) return;
-        dragging = false;
-        panel.style.transition = '';
-        if (dragMoved) {
-            panel.classList.add('horae-dice-placed');
-            settings.dicePosX = parseInt(panel.style.left);
-            settings.dicePosY = parseInt(panel.style.top);
-            panel.classList.toggle('horae-dice-flip-down', settings.dicePosY < 300);
-            saveSettings();
-        }
-    }
-    toggle.addEventListener('mousedown', onDragStart, { signal: sig });
-    document.addEventListener('mousemove', onDragMove, { signal: sig });
-    document.addEventListener('mouseup', onDragEnd, { signal: sig });
-    toggle.addEventListener('touchstart', onDragStart, { passive: false, signal: sig });
-    document.addEventListener('touchmove', onDragMove, { passive: false, signal: sig });
-    document.addEventListener('touchend', onDragEnd, { signal: sig });
-
-    // 点击展开/收起（仅无拖拽时触发）
-    toggle.addEventListener('click', () => {
-        if (dragMoved) return;
-        const body = panel.querySelector('.horae-rpg-dice-body');
-        body.style.display = body.style.display === 'none' ? '' : 'none';
-    }, { signal: sig });
-
-    panel.querySelectorAll('.horae-rpg-dice-btn').forEach(btn => {
-        btn.classList.toggle('active', parseInt(btn.dataset.faces) === selectedFaces);
-        btn.addEventListener('click', () => {
-            selectedFaces = parseInt(btn.dataset.faces);
-            panel.querySelectorAll('.horae-rpg-dice-btn').forEach(b => b.classList.remove('active'));
-            btn.classList.add('active');
-            const count = parseInt(document.getElementById('horae-dice-count')?.value) || 1;
-            const mod = parseInt(document.getElementById('horae-dice-mod')?.value) || 0;
-            lastResult = rollDice(count, selectedFaces, mod);
-            const resultEl = document.getElementById('horae-dice-result');
-            if (resultEl) resultEl.textContent = lastResult.display;
-            const injectBtn = document.getElementById('horae-dice-inject');
-            if (injectBtn) injectBtn.style.display = '';
-        }, { signal: sig });
-    });
-
-    document.getElementById('horae-dice-inject')?.addEventListener('click', () => {
-        if (lastResult) {
-            injectDiceToChat(lastResult.display);
-            showToast(t('toast.diceInjected'), 'success');
-        }
-    }, { signal: sig });
-}
-
-/** 应用骰子面板保存的位置；坐标超出当前视口则自动重置 */
 function _applyDicePos(panel) {
     if (settings.dicePosX != null && settings.dicePosY != null) {
         const vw = window.innerWidth, vh = window.innerHeight;
@@ -7405,26 +7084,6 @@ function _applyDicePos(panel) {
 }
 
 /** 渲染属性条配置列表 */
-function renderBarConfig() {
-    const list = document.getElementById('horae-rpg-bar-config-list');
-    if (!list) return;
-    const bars = settings.rpgBarConfig || [];
-    list.innerHTML = bars.map((b, i) => `
-        <div class="horae-rpg-config-row horae-rpg-bar-config-row" data-idx="${i}">
-            <input class="horae-rpg-config-key" value="${escapeHtml(b.key)}" maxlength="10" data-idx="${i}" placeholder="key" title="${t('ui.rpgKeyHint')}" />
-            <input class="horae-rpg-config-name" value="${escapeHtml(b.name)}" maxlength="8" data-idx="${i}" title="${t('ui.rpgDisplayNameHint')}" />
-            <input class="horae-rpg-config-min" type="number" value="${b.min ?? 0}" data-idx="${i}" placeholder="${t('placeholder.rpgBarMin')}" title="${t('placeholder.rpgBarMin')}" />
-            <input class="horae-rpg-config-max" type="number" value="${b.max ?? 100}" data-idx="${i}" placeholder="${t('placeholder.rpgBarMax')}" title="${t('placeholder.rpgBarMax')}" />
-            <input class="horae-rpg-config-default-max" type="number" value="${b.defaultMax ?? b.max ?? 100}" data-idx="${i}" placeholder="${t('placeholder.rpgBarDefaultMax')}" title="${t('placeholder.rpgBarDefaultMax')}" />
-            <input class="horae-rpg-config-desc" value="${escapeHtml(b.desc || '')}" data-idx="${i}" placeholder="${t('placeholder.rpgBarDesc')}" title="${t('ui.rpgDefinitionHint')}" />
-            <label class="horae-rpg-config-required" title="${t('ui.rpgBarRequiredHint')}"><input type="checkbox" class="horae-rpg-config-required-check" data-idx="${i}" ${b.required !== false ? 'checked' : ''}>${t('ui.requiredShort')}</label>
-            <input type="color" class="horae-rpg-config-color" value="${b.color}" data-idx="${i}" />
-            <button class="horae-rpg-config-del" data-idx="${i}" title="${t('common.delete')}"><i class="fa-solid fa-xmark"></i></button>
-        </div>
-    `).join('');
-}
-
-/** 构建角色下拉选项（{{user}} + NPC列表） */
 function buildCharacterOptions() {
     const userName = getContext().name1 || '{{user}}';
     let html = `<option value="__user__">${escapeHtml(userName)}</option>`;
@@ -7541,448 +7200,6 @@ function drawRadarChart(canvas, values, config, maxVal = 100) {
 }
 
 /** 同步 RPG 分页可见性及各子区段显隐 */
-function _syncRpgTabVisibility() {
-    const sendBars = settings.rpgMode && settings.sendRpgBars !== false;
-    const sendAttrs = settings.rpgMode && settings.sendRpgAttributes !== false;
-    const sendSkills = settings.rpgMode && settings.sendRpgSkills !== false;
-    const sendRep = settings.rpgMode && !!settings.sendRpgReputation;
-    const sendEq = settings.rpgMode && !!settings.sendRpgEquipment;
-    const sendLvl = settings.rpgMode && !!settings.sendRpgLevel;
-    const sendCur = settings.rpgMode && !!settings.sendRpgCurrency;
-    const sendSh = settings.rpgMode && !!settings.sendRpgStronghold;
-    const hasContent = sendBars || sendAttrs || sendSkills || sendRep || sendEq || sendLvl || sendCur || sendSh;
-    $('#horae-tab-btn-rpg').toggle(hasContent);
-    $('#horae-rpg-bar-config-area').toggle(sendBars);
-    $('#horae-rpg-attr-config-area').toggle(sendAttrs);
-    $('.horae-rpg-manual-section').toggle(sendAttrs);
-    $('.horae-rpg-skills-area').toggle(sendSkills);
-    $('#horae-rpg-reputation-area').toggle(sendRep);
-    $('#horae-rpg-equipment-area').toggle(sendEq);
-    $('#horae-rpg-level-area').toggle(sendLvl);
-    $('#horae-rpg-currency-area').toggle(sendCur);
-    $('#horae-rpg-stronghold-area').toggle(sendSh);
-}
-
-/** 更新 RPG 分页（角色卡模式，按当前消息位置快照） */
-function updateRpgDisplay() {
-    if (!settings.rpgMode) return;
-    const rpg = horaeManager.getRpgStateAt(0);
-    const state = horaeManager.getLatestState();
-    const container = document.getElementById('horae-tab-rpg');
-    if (!container) return;
-
-    const sendBars = settings.sendRpgBars !== false;
-    const sendAttrs = settings.sendRpgAttributes !== false;
-    const sendSkills = settings.sendRpgSkills !== false;
-    const sendEq = !!settings.sendRpgEquipment;
-    const sendRep = !!settings.sendRpgReputation;
-    const sendLvl = !!settings.sendRpgLevel;
-    const sendCur = !!settings.sendRpgCurrency;
-    const sendSh = !!settings.sendRpgStronghold;
-    const attrCfg = settings.rpgAttributeConfig || [];
-    const hasAttrModule = sendAttrs && attrCfg.length > 0;
-    const detailModules = [hasAttrModule, sendSkills, sendEq, sendRep, sendCur, sendSh].filter(Boolean).length;
-    const moduleCount = [sendBars, hasAttrModule, sendSkills, sendEq, sendRep, sendLvl, sendCur, sendSh].filter(Boolean).length;
-    const useCardLayout = detailModules >= 1 || moduleCount >= 2;
-
-    // 配置区始终渲染
-    renderBarConfig();
-    renderAttrConfig();
-    if (sendRep) {
-        renderReputationConfig();
-        renderReputationValues();
-    }
-    if (sendEq) {
-        renderEquipmentValues();
-        _bindEquipmentEvents();
-    }
-    if (sendCur) renderCurrencyConfig();
-    if (sendLvl) renderLevelValues();
-    if (sendSh) { renderStrongholdTree(); _bindStrongholdEvents(); }
-
-    const barsSection = document.getElementById('horae-rpg-bars-section');
-    const charCardsSection = document.getElementById('horae-rpg-char-cards');
-    if (!barsSection || !charCardsSection) return;
-
-    // 收集所有角色
-    const allNames = new Set([
-        ...Object.keys(rpg.bars || {}),
-        ...Object.keys(rpg.status || {}),
-        ...Object.keys(rpg.skills || {}),
-        ...Object.keys(rpg.attributes || {}),
-        ...Object.keys(rpg.reputation || {}),
-        ...Object.keys(rpg.equipment || {}),
-        ...Object.keys(rpg.levels || {}),
-        ...Object.keys(rpg.xp || {}),
-        ...Object.keys(rpg.currency || {}),
-    ]);
-
-    const _uoUserName = getContext().name1 || '';
-
-    // 渲染过滤：仅保留 user 与已登记 NPC；未登记的临时 owner 留在底层不展示，避免面板膨胀
-    {
-        const stateNpcs = horaeManager.getLatestState()?.npcs || {};
-        for (const name of [...allNames]) {
-            if (name !== _uoUserName && !stateNpcs[name]) allNames.delete(name);
-        }
-    }
-
-    /** 构建单个角色的分页标签 HTML */
-    function _buildCharTabs(name) {
-        const tabs = [];
-        const panels = [];
-        const eid = name.replace(/[^a-zA-Z0-9]/g, '_');
-        const _isU = (name === _uoUserName);
-        const attrs = rpg.attributes?.[name] || {};
-        const skills = rpg.skills?.[name] || [];
-        const charEq = rpg.equipment?.[name] || {};
-        const charRep = rpg.reputation?.[name] || {};
-        const charCur = rpg.currency?.[name] || {};
-        const charLv = rpg.levels?.[name];
-        const charXp = rpg.xp?.[name];
-
-        if (hasAttrModule && (!settings.rpgAttrsUserOnly || _isU)) {
-            tabs.push({ id: `attr_${eid}`, label: t('ui.rpgTabAttr') });
-            const hasAttrs = Object.keys(attrs).length > 0;
-            const viewMode = settings.rpgAttrViewMode || 'radar';
-            let html = '<div class="horae-rpg-attr-section">';
-            html += `<div class="horae-rpg-attr-header"><span>${t('label.attributes')}</span><button class="horae-rpg-charattr-edit" data-char="${escapeHtml(name)}" title="${t('tooltip.addEditCharAttr')}"><i class="fa-solid fa-pen-to-square"></i></button></div>`;
-            if (hasAttrs) {
-                if (viewMode === 'radar') {
-                    html += `<canvas class="horae-rpg-radar" data-char="${escapeHtml(name)}"></canvas>`;
-                } else {
-                    html += '<div class="horae-rpg-attr-text">';
-                    for (const a of attrCfg) html += `<div class="horae-rpg-attr-row"><span>${escapeHtml(a.name)}</span><span>${attrs[a.key] ?? '?'}</span></div>`;
-                    html += '</div>';
-                }
-            } else {
-                html += `<div class="horae-rpg-skills-empty">${t('characters.noRecords')}</div>`;
-            }
-            html += '</div>';
-            panels.push(html);
-        }
-        if (sendSkills && (!settings.rpgSkillsUserOnly || _isU)) {
-            tabs.push({ id: `skill_${eid}`, label: t('ui.rpgTabSkill') });
-            let html = '';
-            if (skills.length > 0) {
-                html += '<div class="horae-rpg-card-skills">';
-                for (const sk of skills) {
-                    html += `<details class="horae-rpg-skill-detail"><summary class="horae-rpg-skill-summary">${escapeHtml(sk.name)}`;
-                    if (sk.level) html += ` <span class="horae-rpg-skill-lv">${escapeHtml(sk.level)}</span>`;
-                    html += `<button class="horae-rpg-skill-del" data-owner="${escapeHtml(name)}" data-skill="${escapeHtml(sk.name)}" title="${t('common.delete')}"><i class="fa-solid fa-xmark"></i></button></summary>`;
-                    if (sk.desc) html += `<div class="horae-rpg-skill-desc">${escapeHtml(sk.desc)}</div>`;
-                    html += '</details>';
-                }
-                html += '</div>';
-            } else {
-                html += `<div class="horae-rpg-skills-empty">${t('ui.noSkills')}</div>`;
-            }
-            panels.push(html);
-        }
-        if (sendEq && (!settings.rpgEquipmentUserOnly || _isU)) {
-            tabs.push({ id: `eq_${eid}`, label: t('ui.rpgTabEquip') });
-            let html = '';
-            const rawCharEq = _getEqValues()?.[name] || charEq;
-            const cardCharCfg = _getCharEqConfig(name);
-            const cardDeletedSlots = new Set(cardCharCfg._deletedSlots || []);
-            const cardActiveSlots = _getActiveEqSlots(cardCharCfg);
-            const cardActiveSlotNames = new Set(cardActiveSlots.map(s => s.name));
-            const hasActiveSlotConfig = cardActiveSlotNames.size > 0;
-            const activeForm = _getActiveEqForm(cardCharCfg);
-            const inactiveTitle = t('ui.equipmentInactiveReason', { form: activeForm?.name || t('ui.defaultForm') });
-            const slotEntries = Object.entries(rawCharEq).filter(([slotName, items]) =>
-                !cardDeletedSlots.has(slotName) && Array.isArray(items) && items.length > 0);
-            if (slotEntries.length > 0) {
-                html += '<div class="horae-rpg-card-eq">';
-                for (const [slotName, items] of slotEntries) {
-                    for (const item of items) {
-                        const attrStr = Object.entries(item.attrs || {}).map(([k, v]) => `${k}${v >= 0 ? '+' : ''}${v}`).join(', ');
-                        const inactive = hasActiveSlotConfig && !cardActiveSlotNames.has(slotName);
-                        html += `<div class="horae-rpg-card-eq-item${inactive ? ' horae-rpg-card-eq-item-inactive' : ''}"${inactive ? ` title="${escapeHtml(inactiveTitle)}"` : ''}>`;
-                        if (inactive) html += `<span class="horae-rpg-eq-inactive-badge"><i class="fa-solid fa-triangle-exclamation"></i> ${t('ui.inactive')}</span> `;
-                        html += `<span class="horae-rpg-card-eq-slot">[${escapeHtml(slotName)}]</span> ${escapeHtml(item.name)}`;
-                        if (attrStr) html += ` <span class="horae-rpg-card-eq-attrs">(${attrStr})</span>`;
-                        html += '</div>';
-                    }
-                }
-                html += '</div>';
-            } else {
-                html += `<div class="horae-rpg-skills-empty">${t('ui.noEquipment')}</div>`;
-            }
-            panels.push(html);
-        }
-        if (sendRep && (!settings.rpgReputationUserOnly || _isU)) {
-            tabs.push({ id: `rep_${eid}`, label: t('ui.rpgTabReputation') });
-            let html = '';
-            const catEntries = Object.entries(charRep);
-            if (catEntries.length > 0) {
-                html += '<div class="horae-rpg-card-rep">';
-                for (const [catName, data] of catEntries) {
-                    html += `<div class="horae-rpg-card-rep-row"><span>${escapeHtml(catName)}</span><span>${data.value}</span></div>`;
-                }
-                html += '</div>';
-            } else {
-                html += `<div class="horae-rpg-skills-empty">${t('ui.noReputationData')}</div>`;
-            }
-            panels.push(html);
-        }
-        // 等级/XP 现在直接显示在状态条上方，不再作为独立标签
-        if (sendCur && (!settings.rpgCurrencyUserOnly || _isU)) {
-            tabs.push({ id: `cur_${eid}`, label: t('ui.rpgTabCurrency') });
-            const denomConfig = rpg.currencyConfig?.denominations || [];
-            let html = '<div class="horae-rpg-card-cur">';
-            const hasCur = denomConfig.some(d => charCur[d.name] != null);
-            if (hasCur) {
-                for (const d of denomConfig) {
-                    const val = charCur[d.name] ?? 0;
-                    const emojiStr = d.emoji ? `${d.emoji} ` : '';
-                    html += `<div class="horae-rpg-card-cur-row"><span>${emojiStr}${escapeHtml(d.name)}</span><span>${val}</span></div>`;
-                }
-            } else {
-                html += `<div class="horae-rpg-skills-empty">${t('ui.noCurrencyData')}</div>`;
-            }
-            html += '</div>';
-            panels.push(html);
-        }
-        if (tabs.length === 0) return '';
-        let html = '<div class="horae-rpg-card-tabs" data-char="' + escapeHtml(name) + '">';
-        html += '<div class="horae-rpg-card-tab-bar">';
-        for (let i = 0; i < tabs.length; i++) {
-            html += `<button class="horae-rpg-card-tab-btn${i === 0 ? ' active' : ''}" data-idx="${i}">${tabs[i].label}</button>`;
-        }
-        html += '</div>';
-        for (let i = 0; i < panels.length; i++) {
-            html += `<div class="horae-rpg-card-tab-panel${i === 0 ? ' active' : ''}" data-idx="${i}">${panels[i]}</div>`;
-        }
-        html += '</div>';
-        return html;
-    }
-
-    if (useCardLayout) {
-        barsSection.style.display = '';
-        const presentChars = new Set((state.scene?.characters_present || []).map(n => n.trim()).filter(Boolean));
-        const userName = getContext().name1 || '';
-        const inScene = [], offScene = [];
-        for (const name of allNames) {
-            let isInScene = presentChars.has(name);
-            if (!isInScene && name === userName) {
-                for (const p of presentChars) {
-                    if (p.includes(name) || name.includes(p)) { isInScene = true; break; }
-                }
-            }
-            if (!isInScene) {
-                for (const p of presentChars) {
-                    if (p.includes(name) || name.includes(p)) { isInScene = true; break; }
-                }
-            }
-            (isInScene ? inScene : offScene).push(name);
-        }
-        const sortedNames = [...inScene, ...offScene];
-
-        let barsHtml = '';
-        for (const name of sortedNames) {
-            const bars = rpg.bars[name];
-            const effects = rpg.status?.[name] || [];
-            const npc = state.npcs[name];
-            const profession = npc?.personality?.split(/[,，]/)?.[0]?.trim() || '';
-            const isPresent = inScene.includes(name);
-            const charLv = rpg.levels?.[name];
-
-            if (!isPresent) continue;
-            const _isUser = (name === userName);
-            barsHtml += '<div class="horae-rpg-char-block">';
-
-            if (sendBars && (!settings.rpgBarsUserOnly || _isUser)) {
-                barsHtml += '<div class="horae-rpg-char-card horae-rpg-bar-card">';
-                // 角色名行: 名称 + 等级 + 状态图标 ...... 货币（右端）
-                barsHtml += '<div class="horae-rpg-bar-card-header">';
-                barsHtml += `<span class="horae-rpg-char-name">${escapeHtml(name)}</span>`;
-                if (sendLvl && charLv != null && (!settings.rpgLevelUserOnly || _isUser)) barsHtml += `<span class="horae-rpg-lv-badge">Lv.${charLv}</span>`;
-                for (const e of effects) {
-                    barsHtml += `<i class="fa-solid ${getStatusIcon(e)} horae-rpg-hud-effect" title="${escapeHtml(e)}"></i>`;
-                }
-                let curRightHtml = '';
-                const charCurTop = rpg.currency?.[name] || {};
-                const denomCfgTop = rpg.currencyConfig?.denominations || [];
-                if (sendCur && (!settings.rpgCurrencyUserOnly || _isUser) && denomCfgTop.length > 0) {
-                    for (const d of denomCfgTop) {
-                        const v = charCurTop[d.name];
-                        if (v != null) curRightHtml += `<span class="horae-rpg-hud-cur-tag">${d.emoji || '💰'}${v}</span>`;
-                    }
-                }
-                if (curRightHtml) barsHtml += `<span class="horae-rpg-bar-card-right">${curRightHtml}</span>`;
-                barsHtml += '</div>';
-                // XP 条
-                const charXpTop = rpg.xp?.[name];
-                if (sendLvl && (!settings.rpgLevelUserOnly || _isUser) && charXpTop && charXpTop[1] > 0) {
-                    const xpPct = Math.min(100, Math.round(charXpTop[0] / charXpTop[1] * 100));
-                    barsHtml += `<div class="horae-rpg-bar"><span class="horae-rpg-bar-label">XP</span><div class="horae-rpg-bar-track"><div class="horae-rpg-bar-fill" style="width:${xpPct}%;background:#a78bfa;"></div></div><span class="horae-rpg-bar-val">${charXpTop[0]}/${charXpTop[1]}</span></div>`;
-                }
-                if (bars) {
-                    for (const [type, val] of Object.entries(bars)) {
-                        const label = getRpgBarName(type, val[2]);
-                        const cur = val[0], max = val[1];
-                        const pct = max > 0 ? Math.min(100, Math.round(cur / max * 100)) : 0;
-                        const color = getRpgBarColor(type);
-                        barsHtml += `<div class="horae-rpg-bar"><span class="horae-rpg-bar-label">${escapeHtml(label)}</span><div class="horae-rpg-bar-track"><div class="horae-rpg-bar-fill" style="width:${pct}%;background:${color};"></div></div><span class="horae-rpg-bar-val">${cur}/${max}</span></div>`;
-                    }
-                }
-                if (effects.length > 0) {
-                    barsHtml += `<div class="horae-rpg-status-label">${t('ui.statusList')}</div><div class="horae-rpg-status-detail">`;
-                    for (const e of effects) barsHtml += `<div class="horae-rpg-status-item"><i class="fa-solid ${getStatusIcon(e)} horae-rpg-status-icon"></i><span>${escapeHtml(e)}</span></div>`;
-                    barsHtml += '</div>';
-                }
-                barsHtml += '</div>';
-            }
-
-            const tabContent = _buildCharTabs(name);
-            if (tabContent) {
-                barsHtml += `<details class="horae-rpg-char-detail"><summary class="horae-rpg-char-summary"><span class="horae-rpg-char-detail-name">${escapeHtml(name)}</span>`;
-                if (sendLvl && (!settings.rpgLevelUserOnly || _isUser) && rpg.levels?.[name] != null) barsHtml += `<span class="horae-rpg-lv-badge">Lv.${rpg.levels[name]}</span>`;
-                if (profession) barsHtml += `<span class="horae-rpg-char-prof">${escapeHtml(profession)}</span>`;
-                barsHtml += `</summary><div class="horae-rpg-char-detail-body">${tabContent}</div></details>`;
-            }
-            barsHtml += '</div>';
-        }
-        barsSection.innerHTML = barsHtml;
-        charCardsSection.innerHTML = '';
-        charCardsSection.style.display = 'none';
-
-        // 分页标签点击事件
-        barsSection.querySelectorAll('.horae-rpg-card-tab-btn').forEach(btn => {
-            btn.addEventListener('click', function () {
-                const tabs = this.closest('.horae-rpg-card-tabs');
-                const idx = this.dataset.idx;
-                tabs.querySelectorAll('.horae-rpg-card-tab-btn').forEach(b => b.classList.toggle('active', b.dataset.idx === idx));
-                tabs.querySelectorAll('.horae-rpg-card-tab-panel').forEach(p => p.classList.toggle('active', p.dataset.idx === idx));
-            });
-        });
-    } else {
-        charCardsSection.innerHTML = '';
-        charCardsSection.style.display = 'none';
-        let barsHtml = '';
-        for (const name of allNames) {
-            if (settings.rpgBarsUserOnly && name !== userName) continue;
-            const bars = rpg.bars[name] || {};
-            const effects = rpg.status?.[name] || [];
-            if (!Object.keys(bars).length && !effects.length) continue;
-            let h = `<div class="horae-rpg-char-card"><div class="horae-rpg-char-name">${escapeHtml(name)}</div>`;
-            for (const [type, val] of Object.entries(bars)) {
-                const label = getRpgBarName(type, val[2]);
-                const cur = val[0], max = val[1];
-                const pct = max > 0 ? Math.min(100, Math.round(cur / max * 100)) : 0;
-                const color = getRpgBarColor(type);
-                h += `<div class="horae-rpg-bar"><span class="horae-rpg-bar-label">${escapeHtml(label)}</span><div class="horae-rpg-bar-track"><div class="horae-rpg-bar-fill" style="width:${pct}%;background:${color};"></div></div><span class="horae-rpg-bar-val">${cur}/${max}</span></div>`;
-            }
-            if (effects.length > 0) {
-                h += `<div class="horae-rpg-status-label">${t('ui.statusList')}</div><div class="horae-rpg-status-detail">`;
-                for (const e of effects) h += `<div class="horae-rpg-status-item"><i class="fa-solid ${getStatusIcon(e)} horae-rpg-status-icon"></i><span>${escapeHtml(e)}</span></div>`;
-                h += '</div>';
-            }
-            h += '</div>';
-            barsHtml += h;
-        }
-        barsSection.innerHTML = barsHtml;
-    }
-
-    // 技能平铺列表：角色卡模式下隐藏
-    const skillsSection = document.getElementById('horae-rpg-skills-section');
-    if (skillsSection) {
-        if (useCardLayout && sendSkills) {
-            skillsSection.innerHTML = `<div class="horae-rpg-skills-empty">${t('ui.skillsInCard')}</div>`;
-        } else {
-            const hasSkills = Object.values(rpg.skills).some(arr => arr?.length > 0);
-            let skillsHtml = '';
-            if (hasSkills) {
-                for (const [name, skills] of Object.entries(rpg.skills)) {
-                    if (!skills?.length) continue;
-                    if (settings.rpgSkillsUserOnly && name !== userName) continue;
-                    skillsHtml += `<div class="horae-rpg-skill-group"><div class="horae-rpg-char-name">${escapeHtml(name)}</div>`;
-                    for (const sk of skills) {
-                        const lv = sk.level ? `<span class="horae-rpg-skill-lv">${escapeHtml(sk.level)}</span>` : '';
-                        const desc = sk.desc ? `<div class="horae-rpg-skill-desc">${escapeHtml(sk.desc)}</div>` : '';
-                        skillsHtml += `<div class="horae-rpg-skill-card"><div class="horae-rpg-skill-header"><span class="horae-rpg-skill-name">${escapeHtml(sk.name)}</span>${lv}<button class="horae-rpg-skill-del" data-owner="${escapeHtml(name)}" data-skill="${escapeHtml(sk.name)}" title="${t('common.delete')}"><i class="fa-solid fa-xmark"></i></button></div>${desc}</div>`;
-                    }
-                    skillsHtml += '</div>';
-                }
-            } else {
-                skillsHtml = `<div class="horae-rpg-skills-empty">${t('ui.noSkillsAddManually')}</div>`;
-            }
-            skillsSection.innerHTML = skillsHtml;
-        }
-    }
-
-    // 绘制雷达图
-    document.querySelectorAll('.horae-rpg-radar').forEach(canvas => {
-        const charName = canvas.dataset.char;
-        const vals = rpg.attributes?.[charName] || {};
-        drawRadarChart(canvas, vals, attrCfg);
-    });
-
-    updateAllRpgHuds();
-}
-
-/** 渲染属性面板配置列表 */
-function renderAttrConfig() {
-    const list = document.getElementById('horae-rpg-attr-config-list');
-    if (!list) return;
-    const attrs = settings.rpgAttributeConfig || [];
-    list.innerHTML = attrs.map((a, i) => `
-        <div class="horae-rpg-config-row" data-idx="${i}">
-            <input class="horae-rpg-config-key" value="${escapeHtml(a.key)}" maxlength="10" data-idx="${i}" data-type="attr" placeholder="key" title="${t('ui.rpgKeyHint')}" />
-            <input class="horae-rpg-config-name" value="${escapeHtml(a.name)}" maxlength="8" data-idx="${i}" data-type="attr" title="${t('ui.rpgDisplayNameHint')}" />
-            <input class="horae-rpg-attr-desc" value="${escapeHtml(a.desc || '')}" placeholder="${t('label.description')}" data-idx="${i}" title="${t('ui.rpgDefinitionHint')}" />
-            <button class="horae-rpg-attr-del" data-idx="${i}" title="${t('common.delete')}"><i class="fa-solid fa-xmark"></i></button>
-        </div>
-    `).join('');
-}
-
-// ============================================
-// 声望系统 UI
-// ============================================
-
-/** 获取 _rpgConfigs 权威存储（顶层键，独立于 rpg 对象，不受 rebuild 影响） */
-function _ensureRpgConfigs() {
-    const chat = horaeManager.getChat();
-    if (!chat?.length) return null;
-    if (!chat[0].horae_meta) chat[0].horae_meta = createEmptyMeta();
-    if (!chat[0].horae_meta._rpgConfigs) {
-        chat[0].horae_meta._rpgConfigs = {};
-    }
-    return chat[0].horae_meta._rpgConfigs;
-}
-
-/** 将 _rpgConfigs 同步到 rpg 对象上（供 _mergeRpgData 等内部函数使用） */
-function _syncConfigsToRpg() {
-    const chat = horaeManager.getChat();
-    if (!chat?.length) return;
-    const meta = chat[0].horae_meta;
-    if (!meta?._rpgConfigs) return;
-    if (!meta.rpg) meta.rpg = {};
-    const c = meta._rpgConfigs;
-    if (c.reputationConfig) meta.rpg.reputationConfig = c.reputationConfig;
-    if (c.equipmentConfig) meta.rpg.equipmentConfig = c.equipmentConfig;
-    if (c.currencyConfig) meta.rpg.currencyConfig = c.currencyConfig;
-    if (c._deletedSkills) meta.rpg._deletedSkills = c._deletedSkills;
-    if (c._deletedCurrencies) meta.rpg._deletedCurrencies = c._deletedCurrencies;
-    if (c.strongholds) meta.rpg.strongholds = c.strongholds;
-    if (c._deletedStrongholds) meta.rpg._deletedStrongholds = c._deletedStrongholds;
-}
-
-function _getRepConfig() {
-    const c = _ensureRpgConfigs();
-    if (!c) return { categories: [], _deletedCategories: [] };
-    if (!c.reputationConfig) {
-        // 迁移：从 rpg 内部读旧数据
-        const chat = horaeManager.getChat();
-        const oldCfg = chat[0]?.horae_meta?.rpg?.reputationConfig;
-        c.reputationConfig = oldCfg && oldCfg.categories?.length
-            ? oldCfg
-            : { categories: [], _deletedCategories: [] };
-    }
-    return c.reputationConfig;
-}
-
 function _getRepValues() {
     const chat = horaeManager.getChat();
     if (!chat?.length) return {};
@@ -7990,323 +7207,6 @@ function _getRepValues() {
     if (!chat[0].horae_meta.rpg) chat[0].horae_meta.rpg = {};
     if (!chat[0].horae_meta.rpg.reputation) chat[0].horae_meta.rpg.reputation = {};
     return chat[0].horae_meta.rpg.reputation;
-}
-
-function _saveRepData() {
-    _syncConfigsToRpg();
-    getContext().saveChat();
-}
-
-/** 渲染声望分类配置列表 */
-function renderReputationConfig() {
-    const list = document.getElementById('horae-rpg-rep-config-list');
-    if (!list) return;
-    const config = _getRepConfig();
-    if (!config.categories.length) {
-        list.innerHTML = `<div class="horae-rpg-skills-empty">${t('ui.noReputationCategories')}</div>`;
-        return;
-    }
-    list.innerHTML = config.categories.map((cat, i) => `
-        <div class="horae-rpg-config-row" data-idx="${i}">
-            <input class="horae-rpg-rep-name" value="${escapeHtml(cat.name)}" placeholder="${t('placeholder.reputationName')}" data-idx="${i}" />
-            <input class="horae-rpg-rep-range" value="${cat.min}" type="number" style="width:48px" title="${t('label.minValue')}" data-idx="${i}" data-field="min" />
-            <span style="opacity:.5">~</span>
-            <input class="horae-rpg-rep-range" value="${cat.max}" type="number" style="width:48px" title="${t('label.maxValue')}" data-idx="${i}" data-field="max" />
-            <button class="horae-rpg-btn-sm horae-rpg-rep-subitems" data-idx="${i}" title="${t('tooltip.editSubitems')}"><i class="fa-solid fa-list-ul"></i></button>
-            <button class="horae-rpg-rep-del" data-idx="${i}" title="${t('common.delete')}"><i class="fa-solid fa-xmark"></i></button>
-        </div>
-    `).join('');
-}
-
-/** 渲染声望数值（每个角色的声望列表） */
-function renderReputationValues() {
-    const section = document.getElementById('horae-rpg-rep-values-section');
-    if (!section) return;
-    const config = _getRepConfig();
-    const repValues = _getRepValues();
-    if (!config.categories.length) { section.innerHTML = ''; return; }
-
-    const allOwners = new Set(Object.keys(repValues));
-    const rpg = horaeManager.getRpgStateAt(0);
-    for (const name of Object.keys(rpg.bars || {})) allOwners.add(name);
-
-    const _repUO = !!settings.rpgReputationUserOnly;
-    const _userName = getContext().name1 || '';
-
-    if (!allOwners.size) {
-        section.innerHTML = `<div class="horae-rpg-skills-empty">${t('ui.noReputationValues')}</div>`;
-        return;
-    }
-
-    let html = '';
-    for (const owner of allOwners) {
-        if (_repUO && owner !== _userName) continue;
-        const ownerData = repValues[owner] || {};
-        html += `<details class="horae-rpg-char-detail"><summary class="horae-rpg-char-summary"><span class="horae-rpg-char-detail-name">${escapeHtml(owner)} ${t('ui.reputation')}</span></summary><div class="horae-rpg-char-detail-body">`;
-        for (const cat of config.categories) {
-            const data = ownerData[cat.name] || { value: cat.default ?? 0, subItems: {} };
-            const range = (cat.max ?? 100) - (cat.min ?? -100);
-            const offset = data.value - (cat.min ?? -100);
-            const pct = range > 0 ? Math.min(100, Math.round(offset / range * 100)) : 50;
-            const color = data.value >= 0 ? '#22c55e' : '#ef4444';
-            html += `<div class="horae-rpg-bar">
-                <span class="horae-rpg-bar-label">${escapeHtml(cat.name)}</span>
-                <div class="horae-rpg-bar-track"><div class="horae-rpg-bar-fill" style="width:${pct}%;background:${color};"></div></div>
-                <span class="horae-rpg-bar-val horae-rpg-rep-val-edit" data-owner="${escapeHtml(owner)}" data-cat="${escapeHtml(cat.name)}" title="${t('common.edit')}">${data.value}</span>
-            </div>`;
-            if (Object.keys(data.subItems || {}).length > 0) {
-                html += '<div style="padding-left:16px;opacity:.8;font-size:.85em;">';
-                for (const [subName, subVal] of Object.entries(data.subItems)) {
-                    html += `<div>${escapeHtml(subName)}: ${subVal}</div>`;
-                }
-                html += '</div>';
-            }
-        }
-        html += '</div></details>';
-    }
-    section.innerHTML = html;
-}
-
-
-/** 弹出编辑声望分类细项的对话框 */
-function _openRepSubItemsDialog(catIndex) {
-    const config = _getRepConfig();
-    const cat = config.categories[catIndex];
-    if (!cat) return;
-    const subItems = (cat.subItems || []).slice();
-    const modal = document.createElement('div');
-    modal.className = 'horae-modal';
-    modal.innerHTML = `
-        <div class="horae-modal-content" style="max-width:400px;width:92vw;box-sizing:border-box;">
-            <div class="horae-modal-header"><h3>${t('ui.reputationSubitemTitle', { name: escapeHtml(cat.name) })}</h3></div>
-            <div class="horae-modal-body">
-                <p style="margin-bottom:8px;opacity:.7;font-size:.9em;">${t('ui.reputationSubitemHint')}</p>
-                <div id="horae-rep-subitems-list"></div>
-                <button id="horae-rep-subitems-add" class="horae-btn-add-rep-subitem"><i class="fa-solid fa-plus"></i> ${t('ui.addSubitem')}</button>
-            </div>
-            <div class="horae-modal-footer">
-                <button id="horae-rep-subitems-ok" class="horae-btn primary">${t('common.confirm')}</button>
-                <button id="horae-rep-subitems-cancel" class="horae-btn">${t('common.cancel')}</button>
-            </div>
-        </div>
-    `;
-    document.body.appendChild(modal);
-    preventModalBubble(modal);
-
-    function renderList() {
-        const list = modal.querySelector('#horae-rep-subitems-list');
-        list.innerHTML = subItems.map((s, i) => `
-            <div style="display:flex;gap:4px;margin-bottom:4px;align-items:center;">
-                <input class="horae-rpg-rep-subitem-input" value="${escapeHtml(s)}" data-idx="${i}" style="flex:1;" placeholder="${t('placeholder.subitemName')}" />
-                <button class="horae-rpg-rep-subitem-del" data-idx="${i}" title="${t('common.delete')}"><i class="fa-solid fa-xmark"></i></button>
-            </div>
-        `).join('');
-    }
-    renderList();
-
-    modal.querySelector('#horae-rep-subitems-add').onclick = () => { subItems.push(''); renderList(); };
-    modal.addEventListener('click', e => {
-        if (e.target.closest('.horae-rpg-rep-subitem-del')) {
-            const idx = parseInt(e.target.closest('.horae-rpg-rep-subitem-del').dataset.idx);
-            subItems.splice(idx, 1);
-            renderList();
-        }
-    });
-    modal.addEventListener('input', e => {
-        if (e.target.matches('.horae-rpg-rep-subitem-input')) {
-            subItems[parseInt(e.target.dataset.idx)] = e.target.value.trim();
-        }
-    });
-    modal.querySelector('#horae-rep-subitems-ok').onclick = () => {
-        cat.subItems = subItems.filter(s => s);
-        _saveRepData();
-        modal.remove();
-        renderReputationConfig();
-    };
-    modal.querySelector('#horae-rep-subitems-cancel').onclick = () => modal.remove();
-}
-
-/** 声望分类配置事件绑定 */
-function _bindReputationConfigEvents() {
-    const container = document.getElementById('horae-tab-rpg');
-    if (!container) return;
-
-    // 添加声望分类
-    $('#horae-rpg-rep-add').off('click').on('click', () => {
-        const config = _getRepConfig();
-        config.categories.push({ name: t('ui.newReputation'), min: -100, max: 100, default: 0, subItems: [] });
-        _saveRepData();
-        renderReputationConfig();
-        renderReputationValues();
-    });
-
-    // 名称/范围编辑
-    $(container).off('input.repconfig').on('input.repconfig', '.horae-rpg-rep-name, .horae-rpg-rep-range', function () {
-        const idx = parseInt(this.dataset.idx);
-        const config = _getRepConfig();
-        const cat = config.categories[idx];
-        if (!cat) return;
-        if (this.classList.contains('horae-rpg-rep-name')) {
-            cat.name = this.value.trim();
-        } else {
-            const field = this.dataset.field;
-            cat[field] = parseInt(this.value) || 0;
-        }
-        _saveRepData();
-    });
-
-    // 细项编辑按钮
-    $(container).off('click.repsubitems').on('click.repsubitems', '.horae-rpg-rep-subitems', function () {
-        _openRepSubItemsDialog(parseInt(this.dataset.idx));
-    });
-
-    // 删除声望分类
-    $(container).off('click.repdel').on('click.repdel', '.horae-rpg-rep-del', function () {
-        if (!confirm(t('confirm.deleteTable'))) return;
-        const idx = parseInt(this.dataset.idx);
-        const config = _getRepConfig();
-        const deleted = config.categories.splice(idx, 1)[0];
-        if (deleted?.name) {
-            if (!config._deletedCategories) config._deletedCategories = [];
-            config._deletedCategories.push(deleted.name);
-            // 清除所有角色该分类的数值
-            const repValues = _getRepValues();
-            for (const owner of Object.keys(repValues)) {
-                delete repValues[owner][deleted.name];
-                if (!Object.keys(repValues[owner]).length) delete repValues[owner];
-            }
-        }
-        _saveRepData();
-        renderReputationConfig();
-        renderReputationValues();
-    });
-
-    // 手动编辑声望数值
-    $(container).off('click.repvaledit').on('click.repvaledit', '.horae-rpg-rep-val-edit', function () {
-        const owner = this.dataset.owner;
-        const catName = this.dataset.cat;
-        const config = _getRepConfig();
-        const cat = config.categories.find(c => c.name === catName);
-        if (!cat) return;
-        const repValues = _getRepValues();
-        if (!repValues[owner]) repValues[owner] = {};
-        if (!repValues[owner][catName]) repValues[owner][catName] = { value: cat.default ?? 0, subItems: {} };
-        const current = repValues[owner][catName].value;
-        const newVal = prompt(t('toast.reputationPrompt', { owner, cat: catName, min: cat.min ?? -100, max: cat.max ?? 100 }), current);
-        if (newVal === null) return;
-        const parsed = parseInt(newVal);
-        if (isNaN(parsed)) return;
-        repValues[owner][catName].value = Math.max(cat.min ?? -100, Math.min(cat.max ?? 100, parsed));
-        repValues[owner][catName]._userEdited = true;
-        _saveRepData();
-        renderReputationValues();
-    });
-
-    // 导出声望配置
-    $('#horae-rpg-rep-export').off('click').on('click', () => {
-        const config = _getRepConfig();
-        const data = { horae_reputation_config: { version: 1, categories: config.categories } };
-        const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
-        a.download = 'horae-reputation-config.json';
-        a.click();
-        URL.revokeObjectURL(a.href);
-        showToast(t('toast.reputationExported'), 'success');
-    });
-
-    // 导入声望配置
-    $('#horae-rpg-rep-import').off('click').on('click', () => {
-        document.getElementById('horae-rpg-rep-import-file')?.click();
-    });
-    $('#horae-rpg-rep-import-file').off('change').on('change', function () {
-        const file = this.files?.[0];
-        if (!file) return;
-        const reader = new FileReader();
-        reader.onload = (e) => {
-            try {
-                const data = JSON.parse(e.target.result);
-                const imported = data?.horae_reputation_config;
-                if (!imported?.categories?.length) {
-                    showToast(t('toast.invalidFile'), 'error');
-                    return;
-                }
-                if (!confirm(t('confirm.importReputation', { n: imported.categories.length }))) return;
-                const config = _getRepConfig();
-                const existingNames = new Set(config.categories.map(c => c.name));
-                let added = 0;
-                for (const cat of imported.categories) {
-                    if (existingNames.has(cat.name)) continue;
-                    config.categories.push({
-                        name: cat.name,
-                        min: cat.min ?? -100,
-                        max: cat.max ?? 100,
-                        default: cat.default ?? 0,
-                        subItems: cat.subItems || [],
-                    });
-                    // 从删除黑名单中移除（如果之前删过同名的）
-                    if (config._deletedCategories) {
-                        config._deletedCategories = config._deletedCategories.filter(n => n !== cat.name);
-                    }
-                    added++;
-                }
-                _saveRepData();
-                renderReputationConfig();
-                renderReputationValues();
-                showToast(t('toast.reputationImported', { n: added }), 'success');
-            } catch (err) {
-                showToast(t('toast.importFailed', { error: err.message }), 'error');
-            }
-        };
-        reader.readAsText(file);
-        this.value = '';
-    });
-}
-
-// ============================================
-// 装备栏 UI
-// ============================================
-
-/** 获取装备配置根对象 { locked, perChar: { name: { slots, _deletedSlots } } } */
-function _getEqConfigMap() {
-    const chat = horaeManager.getChat();
-    if (!chat?.length) return { locked: false, perChar: {} };
-    if (!chat[0].horae_meta) chat[0].horae_meta = createEmptyMeta();
-    if (!chat[0].horae_meta.rpg) chat[0].horae_meta.rpg = {};
-    const c = _ensureRpgConfigs();
-    // 优先从 _rpgConfigs 读取
-    let cfg = c?.equipmentConfig || chat[0].horae_meta.rpg.equipmentConfig;
-    if (!cfg) {
-        cfg = { locked: false, perChar: {} };
-        if (c) c.equipmentConfig = cfg;
-        chat[0].horae_meta.rpg.equipmentConfig = cfg;
-        return cfg;
-    }
-    // 旧格式迁移：{ slots: [...] } → { perChar: { owner: { slots } } }
-    if (Array.isArray(cfg.slots)) {
-        const oldSlots = cfg.slots;
-        const locked = !!cfg.locked;
-        const oldDeleted = cfg._deletedSlots || [];
-        const eqValues = chat[0].horae_meta.rpg.equipment || {};
-        const perChar = {};
-        for (const owner of Object.keys(eqValues)) {
-            perChar[owner] = { slots: JSON.parse(JSON.stringify(oldSlots)), _deletedSlots: [...oldDeleted] };
-        }
-        cfg = { locked, perChar };
-    }
-    if (!cfg.perChar) cfg.perChar = {};
-    // 同步到两个存储位置
-    if (c) c.equipmentConfig = cfg;
-    chat[0].horae_meta.rpg.equipmentConfig = cfg;
-    return cfg;
-}
-
-/** 获取某角色的装备格位配置 */
-function _getCharEqConfig(owner) {
-    const map = _getEqConfigMap();
-    if (!map.perChar[owner]) map.perChar[owner] = { slots: [], _deletedSlots: [] };
-    _normalizeCharEqConfig(map.perChar[owner]);
-    return map.perChar[owner];
 }
 
 function _normalizeCharEqConfig(charCfg) {
@@ -8383,34 +7283,6 @@ function _applyEquipTemplateToCharConfig(charCfg, tpl, race) {
     charCfg._manualLocked = false;
 }
 
-function _autoApplyEquipmentTemplatesByRace({ persist = false } = {}) {
-    if (!settings.rpgMode || !settings.sendRpgEquipment) return false;
-    const state = horaeManager.getLatestState();
-    const npcs = state?.npcs || {};
-    if (!Object.keys(npcs).length) return false;
-    const cfgMap = _getEqConfigMap();
-    let changed = false;
-    for (const [owner, info] of Object.entries(npcs)) {
-        const race = String(info?.race || '').trim();
-        if (!race) continue;
-        const tpl = _findAutoEquipTemplateForRace(race);
-        if (!tpl) continue;
-        const charCfg = cfgMap.perChar[owner] || { slots: [], _deletedSlots: [] };
-        _normalizeCharEqConfig(charCfg);
-        const hasUserConfig = !!charCfg._manualLocked || ((charCfg.slots?.length || 0) > 0 && !charCfg._autoTemplate);
-        if (hasUserConfig) continue;
-        if (charCfg._autoTemplate && charCfg._template === tpl.name && charCfg._autoRace === race) continue;
-        _applyEquipTemplateToCharConfig(charCfg, tpl, race);
-        cfgMap.perChar[owner] = charCfg;
-        changed = true;
-    }
-    if (changed) {
-        _syncConfigsToRpg();
-        if (persist) _saveEqData();
-    }
-    return changed;
-}
-
 function _getEqValues() {
     const chat = horaeManager.getChat();
     if (!chat?.length) return {};
@@ -8428,500 +7300,9 @@ function _saveEqData() {
 function renderEquipmentSlotConfig() { /* noop - per-char config in renderEquipmentValues */ }
 
 /** 渲染统一装备面板（每角色独立格位 + 装备） */
-function renderEquipmentValues() {
-    const section = document.getElementById('horae-rpg-eq-values-section');
-    if (!section) return;
-    _autoApplyEquipmentTemplatesByRace({ persist: true });
-    const eqValues = _getEqValues();
-    const cfgMap = _getEqConfigMap();
-    const lockBtn = document.getElementById('horae-rpg-eq-lock');
-    if (lockBtn) {
-        lockBtn.querySelector('i').className = cfgMap.locked ? 'fa-solid fa-lock' : 'fa-solid fa-lock-open';
-        lockBtn.title = cfgMap.locked ? t('ui.equipLocked') : t('ui.equipUnlocked');
-    }
-    const rpg = horaeManager.getRpgStateAt(0);
-    const allOwners = new Set([...Object.keys(eqValues), ...Object.keys(cfgMap.perChar), ...Object.keys(rpg.bars || {})]);
-    const _eqUO = !!settings.rpgEquipmentUserOnly;
-    const _eqUserName = getContext().name1 || '';
-
-    if (!allOwners.size) {
-        section.innerHTML = `<div class="horae-rpg-skills-empty">${t('ui.noEquipCharData')}</div>`;
-        return;
-    }
-
-    let html = '';
-    for (const owner of allOwners) {
-        if (_eqUO && owner !== _eqUserName) continue;
-        const charCfg = _getCharEqConfig(owner);
-        const ownerSlots = eqValues[owner] || {};
-        const deletedSlots = new Set(charCfg._deletedSlots || []);
-        const activeSlots = _getActiveEqSlots(charCfg);
-        const activeSlotNames = new Set(activeSlots.map(s => s.name));
-        const activeForm = _getActiveEqForm(charCfg);
-        const formSelectHtml = charCfg.forms?.length > 1 ? `
-            <select class="horae-rpg-eq-form-select" data-owner="${escapeHtml(owner)}" title="${t('ui.equipmentFormHint')}">
-                ${charCfg.forms.map(f => `<option value="${escapeHtml(f.id)}"${f.id === charCfg.currentForm ? ' selected' : ''}>${escapeHtml(f.name)}</option>`).join('')}
-            </select>` : (activeForm ? `<span class="horae-rpg-eq-form-badge">${escapeHtml(activeForm.name)}</span>` : '');
-        let hasItems = false;
-        let itemsHtml = '';
-        for (const slot of activeSlots) {
-            if (deletedSlots.has(slot.name)) continue;
-            const items = ownerSlots[slot.name] || [];
-            if (items.length > 0) hasItems = true;
-            const slotDesc = slot.desc ? `<span class="horae-rpg-eq-slot-desc" title="${escapeHtml(slot.desc)}">${escapeHtml(slot.desc)}</span>` : '';
-            itemsHtml += `<div class="horae-rpg-eq-slot-group"><span class="horae-rpg-eq-slot-label">${escapeHtml(slot.name)} (${items.length}/${slot.maxCount ?? 1})${slotDesc}</span>`;
-            if (items.length > 0) {
-                for (const item of items) {
-                    const attrStr = Object.entries(item.attrs || {}).map(([k, v]) => `<span class="horae-rpg-eq-attr">${escapeHtml(k)} ${v >= 0 ? '+' : ''}${v}</span>`).join(' ');
-                    const meta = item._itemMeta || {};
-                    const iconHtml = meta.icon ? `<span class="horae-rpg-eq-item-icon">${meta.icon}</span>` : '';
-                    const descHtml = meta.description ? `<div class="horae-rpg-eq-item-desc">${escapeHtml(meta.description)}</div>` : '';
-                    itemsHtml += `<div class="horae-rpg-eq-item">
-                        <div class="horae-rpg-eq-item-header">
-                            ${iconHtml}<span class="horae-rpg-eq-item-name">${escapeHtml(item.name)}</span> ${attrStr}
-                            <button class="horae-rpg-eq-item-del" data-owner="${escapeHtml(owner)}" data-slot="${escapeHtml(slot.name)}" data-item="${escapeHtml(item.name)}" title="${t('tooltip.unequipReturn')}"><i class="fa-solid fa-arrow-right-from-bracket"></i></button>
-                        </div>
-                        ${descHtml}
-                    </div>`;
-                }
-            } else {
-                itemsHtml += `<div style="opacity:.4;font-size:.85em;padding:2px 0;">${t('ui.emptySlot')}</div>`;
-            }
-            itemsHtml += '</div>';
-        }
-        const inactiveEntries = [];
-        for (const [slotName, items] of Object.entries(ownerSlots)) {
-            if (!items?.length || activeSlotNames.has(slotName) || deletedSlots.has(slotName)) continue;
-            for (const item of items) inactiveEntries.push({ slotName, item });
-        }
-        if (inactiveEntries.length) {
-            hasItems = true;
-            itemsHtml += `<div class="horae-rpg-eq-inactive-group">
-                <div class="horae-rpg-eq-inactive-title"><i class="fa-solid fa-triangle-exclamation"></i> ${t('ui.equipmentInactiveTitle')}</div>`;
-            for (const { slotName, item } of inactiveEntries) {
-                const meta = item._itemMeta || {};
-                const attrStr = Object.entries(item.attrs || {}).map(([k, v]) => `<span class="horae-rpg-eq-attr">${escapeHtml(k)} ${v >= 0 ? '+' : ''}${v}</span>`).join(' ');
-                const descHtml = meta.description ? `<div class="horae-rpg-eq-item-desc">${escapeHtml(meta.description)}</div>` : '';
-                const title = t('ui.equipmentInactiveReason', { form: activeForm?.name || t('ui.defaultForm') });
-                itemsHtml += `<div class="horae-rpg-eq-item horae-rpg-eq-item-inactive" title="${escapeHtml(title)}">
-                    <div class="horae-rpg-eq-item-header">
-                        <span class="horae-rpg-eq-inactive-badge"><i class="fa-solid fa-triangle-exclamation"></i> ${t('ui.inactive')}</span>
-                        ${meta.icon ? `<span class="horae-rpg-eq-item-icon">${meta.icon}</span>` : ''}
-                        <span class="horae-rpg-eq-item-name">${escapeHtml(item.name)}</span> ${attrStr}
-                        <span class="horae-rpg-eq-item-slot">${escapeHtml(slotName)}</span>
-                        <button class="horae-rpg-eq-item-del" data-owner="${escapeHtml(owner)}" data-slot="${escapeHtml(slotName)}" data-item="${escapeHtml(item.name)}" title="${t('tooltip.unequipReturn')}"><i class="fa-solid fa-arrow-right-from-bracket"></i></button>
-                    </div>
-                    ${descHtml}
-                    <div class="horae-rpg-eq-inactive-reason">${escapeHtml(title)}</div>
-                </div>`;
-            }
-            itemsHtml += '</div>';
-        }
-        html += `<details class="horae-rpg-char-detail"${hasItems ? ' open' : ''}>
-            <summary class="horae-rpg-char-summary">
-                <span class="horae-rpg-char-detail-name">${t('ui.equipLabel', { owner: escapeHtml(owner) })}</span>
-                ${formSelectHtml}
-                <span style="flex:1;"></span>
-                <button class="horae-rpg-btn-sm horae-rpg-eq-char-tpl" data-owner="${escapeHtml(owner)}" title="${t('tooltip.loadTemplate')}"><i class="fa-solid fa-shapes"></i></button>
-                <button class="horae-rpg-btn-sm horae-rpg-eq-char-add-slot" data-owner="${escapeHtml(owner)}" title="${t('tooltip.addSlot')}"><i class="fa-solid fa-plus"></i></button>
-                <button class="horae-rpg-btn-sm horae-rpg-eq-char-del-slot" data-owner="${escapeHtml(owner)}" title="${t('tooltip.deleteSlot')}"><i class="fa-solid fa-minus"></i></button>
-            </summary>
-            <div class="horae-rpg-char-detail-body">${itemsHtml}
-                <button class="horae-rpg-btn-sm horae-rpg-eq-add-item" data-owner="${escapeHtml(owner)}" style="margin-top:6px;width:100%;"><i class="fa-solid fa-plus"></i> ${t('ui.addEquipManual')}</button>
-            </div>
-        </details>`;
-    }
-    section.innerHTML = html;
-    // 隐藏旧的全局格位列表
-    const oldList = document.getElementById('horae-rpg-eq-slot-list');
-    if (oldList) oldList.innerHTML = '';
-}
-
-/** 手动添加装备对话框 */
-function _openAddEquipDialog(owner) {
-    const charCfg = _getCharEqConfig(owner);
-    if (!charCfg.slots.length) { showToast(t('toast.noSlots', { owner }), 'warning'); return; }
-    const modal = document.createElement('div');
-    modal.className = 'horae-modal';
-    modal.innerHTML = `
-        <div class="horae-modal-content" style="max-width:420px;width:92vw;box-sizing:border-box;">
-            <div class="horae-modal-header"><h3>${t('modal.addEquipment')}</h3></div>
-            <div class="horae-modal-body">
-                <div class="horae-edit-field">
-                    <label>${t('label.slot')}</label>
-                    <select id="horae-eq-add-slot">
-                        ${charCfg.slots.map(s => `<option value="${escapeHtml(s.name)}">${escapeHtml(s.name)} (${s.maxCount ?? 1})</option>`).join('')}
-                    </select>
-                </div>
-                <div class="horae-edit-field">
-                    <label>${t('label.name')}</label>
-                    <input id="horae-eq-add-name" type="text" placeholder="${t('placeholder.equipName')}" />
-                </div>
-                <div class="horae-edit-field">
-                    <label>${t('label.attributes')}</label>
-                    <textarea id="horae-eq-add-attrs" rows="4" placeholder="${t('placeholder.equipAttrs')}"></textarea>
-                </div>
-            </div>
-            <div class="horae-modal-footer">
-                <button id="horae-eq-add-ok" class="horae-btn primary">${t('common.confirm')}</button>
-                <button id="horae-eq-add-cancel" class="horae-btn">${t('common.cancel')}</button>
-            </div>
-        </div>`;
-    document.body.appendChild(modal);
-    preventModalBubble(modal);
-    modal.querySelector('#horae-eq-add-ok').onclick = () => {
-        const slotName = modal.querySelector('#horae-eq-add-slot').value;
-        const itemName = modal.querySelector('#horae-eq-add-name').value.trim();
-        if (!itemName) { showToast(t('toast.equipNameRequired'), 'warning'); return; }
-        const attrsText = modal.querySelector('#horae-eq-add-attrs').value;
-        const attrs = {};
-        for (const line of attrsText.split('\n')) {
-            const m = line.trim().match(/^(.+?)=(-?\d+)$/);
-            if (m) attrs[m[1].trim()] = parseInt(m[2]);
-        }
-        const eqValues = _getEqValues();
-        if (!eqValues[owner]) eqValues[owner] = {};
-        if (!eqValues[owner][slotName]) eqValues[owner][slotName] = [];
-        const slotCfg = charCfg.slots.find(s => s.name === slotName);
-        const maxCount = slotCfg?.maxCount ?? 1;
-        if (eqValues[owner][slotName].length >= maxCount) {
-            if (!confirm(t('confirm.importEquipment'))) return;
-            const bumped = eqValues[owner][slotName].shift();
-            if (bumped) _unequipToItems(owner, slotName, bumped.name, true);
-        }
-        eqValues[owner][slotName].push({ name: itemName, attrs, _itemMeta: {} });
-        _saveEqData();
-        modal.remove();
-        renderEquipmentValues();
-        _bindEquipmentEvents();
-    };
-    modal.querySelector('#horae-eq-add-cancel').onclick = () => modal.remove();
-}
-
-/** 装备栏事件绑定 */
-function _bindEquipmentEvents() {
-    const container = document.getElementById('horae-tab-rpg');
-    if (!container) return;
-
-    // 为角色加载模板
-    $(container).off('click.eqchartpl').on('click.eqchartpl', '.horae-rpg-eq-char-tpl', function (e) {
-        e.stopPropagation();
-        const owner = this.dataset.owner;
-        const tpls = (settings.equipmentTemplates || []).map(_normalizeEquipTemplate).filter(Boolean);
-        if (!tpls.length) { showToast(t('toast.noTemplates'), 'warning'); return; }
-        const modal = document.createElement('div');
-        modal.className = 'horae-modal';
-        let listHtml = tpls.map((tpl, i) => {
-            const formStr = tpl.forms?.length > 1 ? tpl.forms.map(f => `${f.name}:${f.slots.map(s => s.name).join('、')}`).join(' / ') : tpl.slots.map(s => s.name).join('、');
-            const partsStr = tpl.parts?.length ? `<div class="horae-rpg-tpl-parts">${escapeHtml(tpl.parts.join(' + '))}</div>` : '';
-            return `<div class="horae-rpg-tpl-item" data-idx="${i}" style="cursor:pointer;">
-                <div class="horae-rpg-tpl-name">${escapeHtml(tpl.name)}</div>
-                <div class="horae-rpg-tpl-slots">${escapeHtml(formStr)}${partsStr}</div>
-            </div>`;
-        }).join('');
-        modal.innerHTML = `
-            <div class="horae-modal-content" style="max-width:400px;width:90vw;box-sizing:border-box;">
-                <div class="horae-modal-header"><h3>${t('modal.selectTemplate', { owner: escapeHtml(owner) })}</h3></div>
-                <div class="horae-modal-body" style="max-height:50vh;overflow-y:auto;">
-                    <div style="margin-bottom:8px;font-size:11px;color:var(--horae-text-muted);">
-                        ${t('ui.templateReplaceHint')}
-                    </div>
-                    ${listHtml}
-                </div>
-                <div class="horae-modal-footer">
-                    <button class="horae-btn primary" id="horae-eq-tpl-save"><i class="fa-solid fa-floppy-disk"></i> ${t('ui.saveAsTemplate')}</button>
-                    <button class="horae-btn" id="horae-eq-tpl-close">${t('common.cancel')}</button>
-                </div>
-            </div>`;
-        document.body.appendChild(modal);
-        preventModalBubble(modal);
-        modal.querySelector('#horae-eq-tpl-close').onclick = () => modal.remove();
-        modal.querySelector('#horae-eq-tpl-save').onclick = () => {
-            const charCfg = _getCharEqConfig(owner);
-            if (!charCfg.slots.length) { showToast(t('toast.noSlotsToSave', { owner }), 'warning'); return; }
-            const name = prompt(t('label.name') + ':', '');
-            if (!name?.trim()) return;
-            settings.equipmentTemplates.push({
-                name: name.trim(),
-                aliases: [name.trim()],
-                parts: ['manual'],
-                slots: JSON.parse(JSON.stringify(_getActiveEqSlots(charCfg).map(s => ({ name: s.name, maxCount: s.maxCount ?? 1, ...(s.desc ? { desc: s.desc } : {}) })))),
-                forms: JSON.parse(JSON.stringify(charCfg.forms?.length ? charCfg.forms : [{ id: 'default', name: t('ui.defaultForm'), slots: _getActiveEqSlots(charCfg) }])),
-            });
-            saveSettingsDebounced();
-            modal.remove();
-            showToast(t('toast.templateSaved', { name: name.trim() }), 'success');
-        };
-        modal.querySelectorAll('.horae-rpg-tpl-item').forEach(item => {
-            item.onclick = () => {
-                const idx = parseInt(item.dataset.idx);
-                const tpl = tpls[idx];
-                if (!tpl) return;
-                const charCfg = _getCharEqConfig(owner);
-                charCfg.forms = JSON.parse(JSON.stringify(tpl.forms?.length ? tpl.forms : [{ id: 'default', name: t('ui.defaultForm'), slots: tpl.slots }]));
-                charCfg.currentForm = charCfg.forms[0]?.id || 'default';
-                _applyEqForm(charCfg, charCfg.currentForm);
-                charCfg._deletedSlots = [];
-                charCfg._template = tpl.name;
-                charCfg._manualLocked = true;
-                _saveEqData();
-                renderEquipmentValues();
-                _bindEquipmentEvents();
-                horaeManager.init(getContext(), settings);
-                _refreshSystemPromptDisplay();
-                updateTokenCounter();
-                modal.remove();
-                showToast(t('toast.templateLoaded', { owner, name: tpl.name }), 'success');
-            };
-        });
-    });
-
-    // 为角色添加格位
-    $(container).off('click.eqcharaddslot').on('click.eqcharaddslot', '.horae-rpg-eq-char-add-slot', function (e) {
-        e.stopPropagation();
-        const owner = this.dataset.owner;
-        const name = prompt(t('label.name') + ':', '');
-        if (!name?.trim()) return;
-        const maxStr = prompt(t('label.quantity') + ':', '1');
-        const maxCount = Math.max(1, parseInt(maxStr) || 1);
-        const charCfg = _getCharEqConfig(owner);
-        if (charCfg.slots.some(s => s.name === name.trim())) { showToast(t('toast.slotExists'), 'warning'); return; }
-        const newSlot = { name: name.trim(), maxCount };
-        const activeForm = _getActiveEqForm(charCfg);
-        if (activeForm) activeForm.slots.push(newSlot);
-        charCfg.slots.push(newSlot);
-        charCfg._manualLocked = true;
-        if (charCfg._deletedSlots) charCfg._deletedSlots = charCfg._deletedSlots.filter(n => n !== name.trim());
-        _saveEqData();
-        renderEquipmentValues();
-        _bindEquipmentEvents();
-        horaeManager.init(getContext(), settings);
-        _refreshSystemPromptDisplay();
-        updateTokenCounter();
-    });
-
-    // 为角色删除格位
-    $(container).off('click.eqchardelslot').on('click.eqchardelslot', '.horae-rpg-eq-char-del-slot', function (e) {
-        e.stopPropagation();
-        const owner = this.dataset.owner;
-        const charCfg = _getCharEqConfig(owner);
-        if (!charCfg.slots.length) { showToast(t('toast.charNoSlots'), 'warning'); return; }
-        const names = charCfg.slots.map(s => s.name);
-        const name = prompt(t('toast.deleteSlotPrompt', { slots: names.join(', ') }), '');
-        if (!name?.trim()) return;
-        const idx = charCfg.slots.findIndex(s => s.name === name.trim());
-        if (idx < 0) { showToast(t('toast.itemNotFound', { name: name.trim() }), 'warning'); return; }
-        if (!confirm(t('confirm.deleteTable'))) return;
-        const deleted = charCfg.slots.splice(idx, 1)[0];
-        const activeForm = _getActiveEqForm(charCfg);
-        if (activeForm) activeForm.slots = activeForm.slots.filter(s => s.name !== deleted.name);
-        charCfg._manualLocked = true;
-        if (!charCfg._deletedSlots) charCfg._deletedSlots = [];
-        charCfg._deletedSlots.push(deleted.name);
-        const eqValues = _getEqValues();
-        if (eqValues[owner]) {
-            delete eqValues[owner][deleted.name];
-            if (!Object.keys(eqValues[owner]).length) delete eqValues[owner];
-        }
-        _saveEqData();
-        renderEquipmentValues();
-        _bindEquipmentEvents();
-        horaeManager.init(getContext(), settings);
-        _refreshSystemPromptDisplay();
-        updateTokenCounter();
-    });
-
-    // 切换角色当前形态。装备不会自动卸下，不兼容格位会显示为未激活。
-    $(container).off('change.eqform').on('change.eqform', '.horae-rpg-eq-form-select', function (e) {
-        e.stopPropagation();
-        const owner = this.dataset.owner;
-        const charCfg = _getCharEqConfig(owner);
-        _applyEqForm(charCfg, this.value);
-        charCfg._manualLocked = true;
-        _saveEqData();
-        renderEquipmentValues();
-        _bindEquipmentEvents();
-        horaeManager.init(getContext(), settings);
-        _refreshSystemPromptDisplay();
-        updateTokenCounter();
-        showToast(t('toast.equipmentFormChanged', { owner, form: _getActiveEqForm(charCfg)?.name || this.value }), 'success');
-    });
-    $(container).off('click.eqform').on('click.eqform', '.horae-rpg-eq-form-select', function (e) {
-        e.stopPropagation();
-    });
-
-    // 锁定/解锁
-    $('#horae-rpg-eq-lock').off('click').on('click', () => {
-        const cfgMap = _getEqConfigMap();
-        cfgMap.locked = !cfgMap.locked;
-        _saveEqData();
-        const lockBtn = document.getElementById('horae-rpg-eq-lock');
-        if (lockBtn) {
-            lockBtn.querySelector('i').className = cfgMap.locked ? 'fa-solid fa-lock' : 'fa-solid fa-lock-open';
-            lockBtn.title = cfgMap.locked ? t('ui.locked') : t('ui.clickToLock');
-        }
-    });
-
-    // 卸下装备
-    $(container).off('click.eqitemdel').on('click.eqitemdel', '.horae-rpg-eq-item-del', function () {
-        const owner = this.dataset.owner;
-        const slotName = this.dataset.slot;
-        const itemName = this.dataset.item;
-        _unequipToItems(owner, slotName, itemName, false);
-        renderEquipmentValues();
-        _bindEquipmentEvents();
-        updateItemsDisplay();
-        updateAllRpgHuds();
-        showToast(t('toast.itemUnequipped', { item: itemName, owner, slot: slotName }), 'info');
-    });
-
-    // 手动添加装备
-    $(container).off('click.eqadditem').on('click.eqadditem', '.horae-rpg-eq-add-item', function () {
-        _openAddEquipDialog(this.dataset.owner);
-    });
-
-    // 导出全部装备配置
-    $('#horae-rpg-eq-export').off('click').on('click', () => {
-        const cfgMap = _getEqConfigMap();
-        const blob = new Blob([JSON.stringify({ horae_equipment_config: { version: 2, perChar: cfgMap.perChar, locked: cfgMap.locked } }, null, 2)], { type: 'application/json' });
-        const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
-        a.download = 'horae-equipment-config.json'; a.click();
-        showToast(t('toast.equipmentExported'), 'success');
-    });
-
-    // 导入装备配置
-    $('#horae-rpg-eq-import').off('click').on('click', () => {
-        document.getElementById('horae-rpg-eq-import-file')?.click();
-    });
-    $('#horae-rpg-eq-import-file').off('change').on('change', function () {
-        const file = this.files?.[0]; if (!file) return;
-        const reader = new FileReader();
-        reader.onload = (e) => {
-            try {
-                const data = JSON.parse(e.target.result);
-                const imported = data?.horae_equipment_config;
-                if (!imported) { showToast(t('toast.invalidFile'), 'error'); return; }
-                if (imported.version === 2 && imported.perChar) {
-                    if (!confirm(t('confirm.importEquipment'))) return;
-                    const cfgMap = _getEqConfigMap();
-                    for (const [owner, cfg] of Object.entries(imported.perChar)) {
-                        cfgMap.perChar[owner] = JSON.parse(JSON.stringify(cfg));
-                    }
-                    if (imported.locked !== undefined) cfgMap.locked = imported.locked;
-                } else if (imported.slots?.length) {
-                    if (!confirm(t('confirm.importEquipment'))) return;
-                    const cfgMap = _getEqConfigMap();
-                    const eqValues = _getEqValues();
-                    for (const owner of Object.keys(eqValues)) {
-                        const charCfg = _getCharEqConfig(owner);
-                        const existing = new Set(charCfg.slots.map(s => s.name));
-                        for (const slot of imported.slots) {
-                            if (!existing.has(slot.name)) charCfg.slots.push({ name: slot.name, maxCount: slot.maxCount ?? 1 });
-                        }
-                    }
-                } else { showToast(t('toast.invalidFile'), 'error'); return; }
-                _saveEqData();
-                renderEquipmentValues();
-                _bindEquipmentEvents();
-                horaeManager.init(getContext(), settings);
-                _refreshSystemPromptDisplay();
-                updateTokenCounter();
-                showToast(t('toast.equipmentImported'), 'success');
-            } catch (err) { showToast(t('toast.importFailed', { error: err.message }), 'error'); }
-        };
-        reader.readAsText(file);
-        this.value = '';
-    });
-
-    // 管理模板（全局模板增删）
-    $('#horae-rpg-eq-preset').off('click').on('click', () => {
-        _openEquipTemplateManageModal();
-    });
-}
-
-/** 全局模板管理（增删模板，不加载到角色） */
-function _openEquipTemplateManageModal() {
-    const modal = document.createElement('div');
-    modal.className = 'horae-modal';
-    function _render() {
-        const tpls = (settings.equipmentTemplates || []).map(_normalizeEquipTemplate).filter(Boolean);
-        let listHtml = tpls.map((tpl, i) => {
-            const slotsStr = tpl.forms?.length > 1
-                ? tpl.forms.map(f => `${f.name}:${f.slots.map(s => s.name).join('、')}`).join(' / ')
-                : tpl.slots.map(s => s.name).join('、');
-            const partsStr = tpl.parts?.length ? `<div class="horae-rpg-tpl-parts">${escapeHtml(tpl.parts.join(' + '))}</div>` : '';
-            return `<div class="horae-rpg-tpl-item"><div class="horae-rpg-tpl-name">${escapeHtml(tpl.name)}</div>
-                <div class="horae-rpg-tpl-slots">${escapeHtml(slotsStr)}${partsStr}</div>
-                <button class="horae-rpg-btn-sm horae-rpg-tpl-del" data-idx="${i}" title="${t('common.delete')}"><i class="fa-solid fa-trash"></i></button>
-            </div>`;
-        }).join('');
-        if (!tpls.length) listHtml = `<div class="horae-rpg-skills-empty">${t('ui.noCustomTemplates')}</div>`;
-        modal.innerHTML = `<div class="horae-modal-content" style="max-width:460px;width:90vw;box-sizing:border-box;">
-            <div class="horae-modal-header"><h3>${t('modal.presetManager')}</h3></div>
-            <div class="horae-modal-body" style="max-height:55vh;overflow-y:auto;">
-                <div style="margin-bottom:6px;font-size:11px;color:var(--horae-text-muted);">${t('ui.templateManageHint')}</div>
-                ${listHtml}
-            </div>
-            <div class="horae-modal-footer"><button class="horae-btn" id="horae-tpl-mgmt-close">${t('common.close')}</button></div>
-        </div>`;
-        modal.querySelector('#horae-tpl-mgmt-close').onclick = () => modal.remove();
-        modal.querySelectorAll('.horae-rpg-tpl-del').forEach(btn => {
-            btn.onclick = () => {
-                const idx = parseInt(btn.dataset.idx);
-                const tpl = settings.equipmentTemplates[idx];
-                if (!confirm(t('confirm.deleteTheme', { name: tpl.name }))) return;
-                settings.equipmentTemplates.splice(idx, 1);
-                saveSettingsDebounced();
-                _render();
-            };
-        });
-    }
-    document.body.appendChild(modal);
-    preventModalBubble(modal);
-    _render();
-}
-
-// ============ 货币系统配置 ============
-
-function _getCurConfig() {
-    const chat = horaeManager.getChat();
-    if (!chat?.length) return { denominations: [] };
-    if (!chat[0].horae_meta) chat[0].horae_meta = createEmptyMeta();
-    if (!chat[0].horae_meta.rpg) chat[0].horae_meta.rpg = {};
-    const c = _ensureRpgConfigs();
-    let cfg = c?.currencyConfig || chat[0].horae_meta.rpg.currencyConfig;
-    if (!cfg) {
-        cfg = { denominations: [] };
-    }
-    if (c) c.currencyConfig = cfg;
-    chat[0].horae_meta.rpg.currencyConfig = cfg;
-    return cfg;
-}
-
 function _saveCurData() {
-    _syncConfigsToRpg();
     const ctx = getContext();
     if (ctx?.saveChat) ctx.saveChat();
-}
-
-function renderCurrencyConfig() {
-    const list = document.getElementById('horae-rpg-cur-denom-list');
-    if (!list) return;
-    const config = _getCurConfig();
-    if (!config.denominations.length) {
-        list.innerHTML = `<div class="horae-rpg-skills-empty">${t('ui.noCurrencies')}</div>`;
-        return;
-    }
-    list.innerHTML = config.denominations.map((d, i) => `
-        <div class="horae-rpg-config-row" data-idx="${i}">
-            <input class="horae-rpg-cur-emoji" value="${escapeHtml(d.emoji || '')}" placeholder="${t('placeholder.currencyEmoji')}" maxlength="2" data-idx="${i}" title="${t('label.icon')}" />
-            <input class="horae-rpg-cur-name" value="${escapeHtml(d.name)}" placeholder="${t('placeholder.currencyName')}" data-idx="${i}" />
-            <span style="opacity:.5;font-size:11px">${t('placeholder.currencyRate')}</span>
-            <input class="horae-rpg-cur-rate" value="${d.rate}" type="number" min="1" style="width:60px" title="${t('placeholder.currencyRate')}" data-idx="${i}" />
-            <button class="horae-rpg-cur-del" data-idx="${i}" title="${t('common.delete')}"><i class="fa-solid fa-xmark"></i></button>
-        </div>
-    `).join('');
-    _renderCurrencyHint(config);
 }
 
 function _renderCurrencyHint(config) {
@@ -8935,155 +7316,6 @@ function _renderCurrencyHint(config) {
     section.innerHTML = `<div class="horae-rpg-skills-empty" style="font-size:11px;opacity:.7">${t('ui.exchangeRate', { parts: escapeHtml(parts) })}</div>`;
 }
 
-function _bindCurrencyEvents() {
-    // 添加币种
-    $('#horae-rpg-cur-add').off('click').on('click', () => {
-        const config = _getCurConfig();
-        config.denominations.push({ name: t('ui.newCurrency'), rate: 1, emoji: '💰' });
-        _saveCurData();
-        renderCurrencyConfig();
-        horaeManager.init(getContext(), settings);
-        _refreshSystemPromptDisplay();
-        updateTokenCounter();
-    });
-
-    // 编辑币种 emoji
-    $(document).off('change', '.horae-rpg-cur-emoji').on('change', '.horae-rpg-cur-emoji', function () {
-        const config = _getCurConfig();
-        const idx = parseInt(this.dataset.idx);
-        config.denominations[idx].emoji = this.value.trim();
-        _saveCurData();
-    });
-
-    // 编辑币种名称
-    $(document).off('change', '.horae-rpg-cur-name').on('change', '.horae-rpg-cur-name', function () {
-        const config = _getCurConfig();
-        const idx = parseInt(this.dataset.idx);
-        const oldName = config.denominations[idx].name;
-        const newName = this.value.trim() || oldName;
-        if (newName !== oldName) {
-            config.denominations[idx].name = newName;
-            _saveCurData();
-            renderCurrencyConfig();
-            horaeManager.init(getContext(), settings);
-            _refreshSystemPromptDisplay();
-            updateTokenCounter();
-        }
-    });
-
-    // 编辑兑换率
-    $(document).off('change', '.horae-rpg-cur-rate').on('change', '.horae-rpg-cur-rate', function () {
-        const config = _getCurConfig();
-        const idx = parseInt(this.dataset.idx);
-        const val = Math.max(1, parseInt(this.value) || 1);
-        config.denominations[idx].rate = val;
-        _saveCurData();
-        renderCurrencyConfig();
-        horaeManager.init(getContext(), settings);
-        _refreshSystemPromptDisplay();
-        updateTokenCounter();
-    });
-
-    // 删除币种
-    $(document).off('click', '.horae-rpg-cur-del').on('click', '.horae-rpg-cur-del', function () {
-        const config = _getCurConfig();
-        const idx = parseInt(this.dataset.idx);
-        const name = config.denominations[idx].name;
-        if (!confirm(t('confirm.deleteTable'))) return;
-        config.denominations.splice(idx, 1);
-        const c = _ensureRpgConfigs();
-        if (c) {
-            if (!Array.isArray(c._deletedCurrencies)) c._deletedCurrencies = [];
-            c._deletedCurrencies = c._deletedCurrencies.filter(item => !(typeof item === 'string' && item === name));
-            const at = Math.max(0, (horaeManager.getChat()?.length || 1) - 1);
-            const existing = c._deletedCurrencies.find(item => item?.name === name);
-            if (existing) existing.at = at;
-            else c._deletedCurrencies.push({ name, at });
-        }
-        // 清除所有角色该币种的数值
-        const chat = horaeManager.getChat();
-        const curData = chat?.[0]?.horae_meta?.rpg?.currency;
-        if (curData) {
-            for (const owner of Object.keys(curData)) {
-                delete curData[owner][name];
-                if (!Object.keys(curData[owner]).length) delete curData[owner];
-            }
-        }
-        const meta = chat?.[0]?.horae_meta;
-        if (meta?.rpg) meta.rpg._deletedCurrencies = c?._deletedCurrencies || meta.rpg._deletedCurrencies || [];
-        _saveCurData();
-        renderCurrencyConfig();
-        horaeManager.init(getContext(), settings);
-        _refreshSystemPromptDisplay();
-        updateTokenCounter();
-    });
-
-    // 导出
-    $('#horae-rpg-cur-export').off('click').on('click', () => {
-        const config = _getCurConfig();
-        const blob = new Blob([JSON.stringify({ denominations: config.denominations }, null, 2)], { type: 'application/json' });
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
-        a.download = 'horae_currency_config.json';
-        a.click();
-        URL.revokeObjectURL(a.href);
-    });
-
-    // 导入
-    $('#horae-rpg-cur-import').off('click').on('click', () => {
-        document.getElementById('horae-rpg-cur-import-file')?.click();
-    });
-    $('#horae-rpg-cur-import-file').off('change').on('change', function () {
-        const file = this.files?.[0];
-        if (!file) return;
-        const reader = new FileReader();
-        reader.onload = (e) => {
-            try {
-                const imported = JSON.parse(e.target.result);
-                if (!imported.denominations?.length) { showToast(t('toast.invalidFile'), 'error'); return; }
-                if (!confirm(t('confirm.importReputation', { n: imported.denominations.length }))) return;
-                const config = _getCurConfig();
-                const existingNames = new Set(config.denominations.map(d => d.name));
-                let added = 0;
-                for (const d of imported.denominations) {
-                    if (existingNames.has(d.name)) continue;
-                    config.denominations.push({ name: d.name, rate: d.rate ?? 1 });
-                    added++;
-                }
-                _saveCurData();
-                renderCurrencyConfig();
-                horaeManager.init(getContext(), settings);
-                _refreshSystemPromptDisplay();
-                updateTokenCounter();
-                showToast(t('toast.currencyImported', { n: added }), 'success');
-            } catch (err) {
-                showToast(t('toast.importFailed', { error: err.message }), 'error');
-            }
-        };
-        reader.readAsText(file);
-        this.value = '';
-    });
-}
-
-// ══════════════ 据点/基地系统 ══════════════
-
-function _getStrongholdData() {
-    const chat = horaeManager.getChat();
-    if (!chat?.length) return [];
-    if (!chat[0].horae_meta) chat[0].horae_meta = createEmptyMeta();
-    if (!chat[0].horae_meta.rpg) chat[0].horae_meta.rpg = {};
-    const c = _ensureRpgConfigs();
-    let nodes = c?.strongholds || chat[0].horae_meta.rpg.strongholds;
-    if (!nodes) nodes = [];
-    if (c) c.strongholds = nodes;
-    chat[0].horae_meta.rpg.strongholds = nodes;
-    return nodes;
-}
-function _saveStrongholdData() { _syncConfigsToRpg(); getContext().saveChat(); }
-
-function _genShId() { return 'sh_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
-
-/** 构建子节点树 */
 function _buildShTree(nodes, parentId) {
     return nodes
         .filter(n => (n.parent || null) === parentId)
@@ -9091,825 +7323,6 @@ function _buildShTree(nodes, parentId) {
 }
 
 /** 渲染据点树形 UI */
-function renderStrongholdTree() {
-    const container = document.getElementById('horae-rpg-sh-tree');
-    if (!container) return;
-    const nodes = _getStrongholdData();
-    if (!nodes.length) {
-        container.innerHTML = `<div class="horae-rpg-skills-empty">${t('ui.noStrongholds')}</div>`;
-        return;
-    }
-    const tree = _buildShTree(nodes, null);
-    container.innerHTML = _renderShNodes(tree, 0);
-}
-
-function _renderShNodes(nodes, depth) {
-    let html = '';
-    for (const n of nodes) {
-        const indent = depth * 16;
-        const hasChildren = n.children && n.children.length > 0;
-        const lvBadge = n.level != null ? `<span class="horae-rpg-hud-lv-badge" style="font-size:10px;">Lv.${n.level}</span>` : '';
-        html += `<div class="horae-rpg-sh-node" data-id="${escapeHtml(n.id)}" style="padding-left:${indent}px;">`;
-        html += `<div class="horae-rpg-sh-node-head">`;
-        html += `<span class="horae-rpg-sh-node-name">${hasChildren ? '▼ ' : '• '}${escapeHtml(n.name)}</span>`;
-        html += lvBadge;
-        html += `<div class="horae-rpg-sh-node-actions">`;
-        html += `<button class="horae-rpg-btn-sm horae-rpg-sh-add-child" data-id="${escapeHtml(n.id)}" title="${t('tooltip.addChild')}"><i class="fa-solid fa-plus"></i></button>`;
-        html += `<button class="horae-rpg-btn-sm horae-rpg-sh-edit" data-id="${escapeHtml(n.id)}" title="${t('common.edit')}"><i class="fa-solid fa-pen"></i></button>`;
-        html += `<button class="horae-rpg-btn-sm horae-rpg-sh-del" data-id="${escapeHtml(n.id)}" title="${t('common.delete')}"><i class="fa-solid fa-trash"></i></button>`;
-        html += `</div></div>`;
-        if (n.desc) {
-            html += `<div class="horae-rpg-sh-node-desc" style="padding-left:${indent + 12}px;">${escapeHtml(n.desc)}</div>`;
-        }
-        if (hasChildren) html += _renderShNodes(n.children, depth + 1);
-        html += '</div>';
-    }
-    return html;
-}
-
-function _openShEditDialog(nodeId) {
-    const nodes = _getStrongholdData();
-    const node = nodeId ? nodes.find(n => n.id === nodeId) : null;
-    const isNew = !node;
-    const modal = document.createElement('div');
-    modal.className = 'horae-modal';
-    modal.innerHTML = `
-        <div class="horae-modal-content" style="max-width:400px;width:90vw;box-sizing:border-box;">
-            <div class="horae-modal-header"><h3>${isNew ? t('ui.addStrongholdTitle') : t('ui.editStrongholdTitle')}</h3></div>
-            <div class="horae-modal-body">
-                <div class="horae-edit-field">
-                    <label>${t('label.name')}</label>
-                    <input id="horae-sh-name" type="text" value="${escapeHtml(node?.name || '')}" placeholder="${t('placeholder.strongholdName')}" />
-                </div>
-                <div class="horae-edit-field">
-                    <label>${t('label.level')} (${t('common.skip').toLowerCase()})</label>
-                    <input id="horae-sh-level" type="number" min="0" max="999" value="${node?.level ?? ''}" />
-                </div>
-                <div class="horae-edit-field">
-                    <label>${t('label.description')}</label>
-                    <textarea id="horae-sh-desc" rows="3" placeholder="${t('placeholder.strongholdDesc')}">${escapeHtml(node?.desc || '')}</textarea>
-                </div>
-            </div>
-            <div class="horae-modal-footer">
-                <button class="horae-btn primary" id="horae-sh-ok">${isNew ? t('common.add') : t('common.save')}</button>
-                <button class="horae-btn" id="horae-sh-cancel">${t('common.cancel')}</button>
-            </div>
-        </div>`;
-    document.body.appendChild(modal);
-    preventModalBubble(modal);
-    modal.querySelector('#horae-sh-ok').onclick = () => {
-        const name = modal.querySelector('#horae-sh-name').value.trim();
-        if (!name) { showToast(t('toast.strongholdNameRequired'), 'warning'); return; }
-        const lvRaw = modal.querySelector('#horae-sh-level').value;
-        const level = lvRaw !== '' ? parseInt(lvRaw) : null;
-        const desc = modal.querySelector('#horae-sh-desc').value.trim();
-        if (node) {
-            node.name = name;
-            node.level = level;
-            node.desc = desc;
-        }
-        _saveStrongholdData();
-        renderStrongholdTree();
-        _bindStrongholdEvents();
-        horaeManager.init(getContext(), settings);
-        _refreshSystemPromptDisplay();
-        updateTokenCounter();
-        modal.remove();
-    };
-    modal.querySelector('#horae-sh-cancel').onclick = () => modal.remove();
-    return modal;
-}
-
-function _bindStrongholdEvents() {
-    const container = document.getElementById('horae-rpg-sh-tree');
-    if (!container) return;
-
-    // 添加根据点
-    $('#horae-rpg-sh-add').off('click').on('click', () => {
-        const nodes = _getStrongholdData();
-        const modal = _openShEditDialog(null);
-        modal.querySelector('#horae-sh-ok').onclick = () => {
-            const name = modal.querySelector('#horae-sh-name').value.trim();
-            if (!name) { showToast(t('toast.strongholdNameRequired'), 'warning'); return; }
-            const lvRaw = modal.querySelector('#horae-sh-level').value;
-            const level = lvRaw !== '' ? parseInt(lvRaw) : null;
-            const desc = modal.querySelector('#horae-sh-desc').value.trim();
-            nodes.push({ id: _genShId(), name, level, desc, parent: null, _userAdded: true });
-            _saveStrongholdData();
-            renderStrongholdTree();
-            _bindStrongholdEvents();
-            horaeManager.init(getContext(), settings);
-            _refreshSystemPromptDisplay();
-            updateTokenCounter();
-            modal.remove();
-        };
-    });
-
-    // 添加子节点
-    container.querySelectorAll('.horae-rpg-sh-add-child').forEach(btn => {
-        btn.onclick = () => {
-            const parentId = btn.dataset.id;
-            const nodes = _getStrongholdData();
-            const modal = _openShEditDialog(null);
-            modal.querySelector('#horae-sh-ok').onclick = () => {
-                const name = modal.querySelector('#horae-sh-name').value.trim();
-                if (!name) { showToast(t('toast.nameRequired'), 'warning'); return; }
-                const lvRaw = modal.querySelector('#horae-sh-level').value;
-                const level = lvRaw !== '' ? parseInt(lvRaw) : null;
-                const desc = modal.querySelector('#horae-sh-desc').value.trim();
-                nodes.push({ id: _genShId(), name, level, desc, parent: parentId, _userAdded: true });
-                _saveStrongholdData();
-                renderStrongholdTree();
-                _bindStrongholdEvents();
-                horaeManager.init(getContext(), settings);
-                modal.remove();
-            };
-        };
-    });
-
-    // 编辑
-    container.querySelectorAll('.horae-rpg-sh-edit').forEach(btn => {
-        btn.onclick = () => { _openShEditDialog(btn.dataset.id); };
-    });
-
-    // 删除（递归删除子节点 + 记录到 _deletedStrongholds 防回滚）
-    container.querySelectorAll('.horae-rpg-sh-del').forEach(btn => {
-        btn.onclick = () => {
-            const nodes = _getStrongholdData();
-            const id = btn.dataset.id;
-            const node = nodes.find(n => n.id === id);
-            if (!node) return;
-            function countDescendants(pid) {
-                const kids = nodes.filter(n => n.parent === pid);
-                return kids.length + kids.reduce((s, k) => s + countDescendants(k.id), 0);
-            }
-            const desc = countDescendants(id);
-            const childDesc = desc > 0 ? t('ui.andChildNodes', { n: desc }) : '';
-            const msg = t('confirm.deleteStronghold', { name: node.name, childDesc }) + (desc > 0 ? ' ' + t('confirm.deleteStrongholdUndo') : '');
-            if (!confirm(msg)) return;
-            const chat = horaeManager.getChat();
-            const rpg = chat?.[0]?.horae_meta?.rpg;
-            if (rpg) {
-                if (!rpg._deletedStrongholds) rpg._deletedStrongholds = [];
-                const cfgs = _ensureRpgConfigs();
-                if (cfgs && !cfgs._deletedStrongholds) cfgs._deletedStrongholds = rpg._deletedStrongholds;
-                function collectDeleted(pid) {
-                    const n = nodes.find(x => x.id === pid);
-                    if (n) {
-                        const parentNode = n.parent ? nodes.find(x => x.id === n.parent) : null;
-                        const entry = { name: n.name, parent: parentNode?.name || null };
-                        rpg._deletedStrongholds.push(entry);
-                        if (cfgs && cfgs._deletedStrongholds !== rpg._deletedStrongholds) cfgs._deletedStrongholds.push(entry);
-                    }
-                    nodes.filter(x => x.parent === pid).forEach(k => collectDeleted(k.id));
-                }
-                collectDeleted(id);
-            }
-            function removeRecursive(pid) {
-                const kids = nodes.filter(n => n.parent === pid);
-                for (const k of kids) removeRecursive(k.id);
-                const idx = nodes.findIndex(n => n.id === pid);
-                if (idx >= 0) nodes.splice(idx, 1);
-            }
-            removeRecursive(id);
-            _saveStrongholdData();
-            renderStrongholdTree();
-            _bindStrongholdEvents();
-            horaeManager.init(getContext(), settings);
-            _refreshSystemPromptDisplay();
-            updateTokenCounter();
-        };
-    });
-
-    // 导出
-    $('#horae-rpg-sh-export').off('click').on('click', () => {
-        const data = _getStrongholdData();
-        const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-        const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
-        a.download = 'horae_strongholds.json'; a.click();
-    });
-    // 导入
-    $('#horae-rpg-sh-import').off('click').on('click', () => {
-        document.getElementById('horae-rpg-sh-import-file')?.click();
-    });
-    $('#horae-rpg-sh-import-file').off('change').on('change', function () {
-        const file = this.files?.[0];
-        if (!file) return;
-        const reader = new FileReader();
-        reader.onload = (e) => {
-            try {
-                const imported = JSON.parse(e.target.result);
-                if (!Array.isArray(imported)) throw new Error(t('ui.invalidFormat'));
-                const nodes = _getStrongholdData();
-                const existingNames = new Set(nodes.map(n => n.name));
-                const idMap = {};
-                let added = 0;
-                for (const n of imported) {
-                    if (!n.name) continue;
-                    if (existingNames.has(n.name)) {
-                        const existing = nodes.find(x => x.name === n.name);
-                        if (existing && n.id) idMap[n.id] = existing.id;
-                        continue;
-                    }
-                    const newId = _genShId();
-                    if (n.id) idMap[n.id] = newId;
-                    nodes.push({ id: newId, name: n.name, level: n.level ?? null, desc: n.desc || '', parent: n.parent || null });
-                    existingNames.add(n.name);
-                    added++;
-                }
-                for (const node of nodes) {
-                    if (node.parent && idMap[node.parent]) {
-                        node.parent = idMap[node.parent];
-                    }
-                }
-                _saveStrongholdData();
-                renderStrongholdTree();
-                _bindStrongholdEvents();
-                showToast(t('toast.strongholdImported', { n: added }), 'success');
-            } catch (err) { showToast(t('toast.importFailed', { error: err.message }), 'error'); }
-        };
-        reader.readAsText(file);
-        this.value = '';
-    });
-}
-
-/** 渲染等级/经验值数据（配置面板） */
-function renderLevelValues() {
-    const section = document.getElementById('horae-rpg-level-values-section');
-    if (!section) return;
-    const snapshot = horaeManager.getRpgStateAt(0);
-    const chat = horaeManager.getChat();
-    const baseRpg = chat?.[0]?.horae_meta?.rpg || {};
-    const mergedLevels = { ...(snapshot.levels || {}), ...(baseRpg.levels || {}) };
-    const mergedXp = { ...(snapshot.xp || {}), ...(baseRpg.xp || {}) };
-    const allNames = new Set([...Object.keys(mergedLevels), ...Object.keys(mergedXp), ...Object.keys(snapshot.bars || {})]);
-    const _lvUO = !!settings.rpgLevelUserOnly;
-    const _lvUserName = getContext().name1 || '';
-    let html = `<div style="display:flex;justify-content:flex-end;margin-bottom:6px;"><button class="horae-rpg-btn-sm horae-rpg-lv-add" title="${t('ui.addLevelCharTitle')}"><i class="fa-solid fa-plus"></i> ${t('ui.addLevelChar')}</button></div>`;
-    if (!allNames.size) {
-        html += `<div class="horae-rpg-skills-empty">${t('ui.noLevelData')}</div>`;
-    }
-    for (const name of allNames) {
-        if (_lvUO && name !== _lvUserName) continue;
-        const lv = mergedLevels[name];
-        const xp = mergedXp[name];
-        const xpCur = xp ? xp[0] : 0;
-        const xpMax = xp ? xp[1] : 0;
-        const pct = xpMax > 0 ? Math.min(100, Math.round(xpCur / xpMax * 100)) : 0;
-        html += `<div class="horae-rpg-lv-entry" data-char="${escapeHtml(name)}">`;
-        html += `<div class="horae-rpg-lv-entry-header">`;
-        html += `<span class="horae-rpg-lv-entry-name">${escapeHtml(name)}</span>`;
-        html += `<span class="horae-rpg-hud-lv-badge">${lv != null ? 'Lv.' + lv : '--'}</span>`;
-        html += `<button class="horae-rpg-btn-sm horae-rpg-lv-edit" data-char="${escapeHtml(name)}" title="${t('tooltip.editLevelXp')}"><i class="fa-solid fa-pen-to-square"></i></button>`;
-        html += `</div>`;
-        if (xpMax > 0) {
-            html += `<div class="horae-rpg-lv-xp-row"><div class="horae-rpg-bar-track"><div class="horae-rpg-bar-fill" style="width:${pct}%;background:#a78bfa;"></div></div><span class="horae-rpg-lv-xp-label">${xpCur}/${xpMax} (${pct}%)</span></div>`;
-        }
-        html += '</div>';
-    }
-    section.innerHTML = html;
-
-    const _lvEditHandler = (charName) => {
-        const chat2 = horaeManager.getChat();
-        if (!chat2?.length) return;
-        if (!chat2[0].horae_meta) chat2[0].horae_meta = createEmptyMeta();
-        if (!chat2[0].horae_meta.rpg) chat2[0].horae_meta.rpg = {};
-        const rpgData = chat2[0].horae_meta.rpg;
-        const curLv = rpgData.levels?.[charName] ?? '';
-        const newLv = prompt(t('toast.levelPrompt', { name: charName }), curLv);
-        if (newLv === null) return;
-        const lvVal = parseInt(newLv);
-        if (isNaN(lvVal) || lvVal < 0) { showToast(t('toast.invalidLevelNumber'), 'warning'); return; }
-        if (!rpgData.levels) rpgData.levels = {};
-        if (!rpgData.xp) rpgData.xp = {};
-        rpgData.levels[charName] = lvVal;
-        const xpMax = Math.max(100, lvVal * 100);
-        const curXp = rpgData.xp[charName];
-        if (!curXp || curXp[1] <= 0) {
-            rpgData.xp[charName] = [0, xpMax];
-        } else {
-            rpgData.xp[charName] = [curXp[0], xpMax];
-        }
-        getContext().saveChat();
-        renderLevelValues();
-        updateAllRpgHuds();
-        showToast(t('toast.levelSet', { name: charName, level: lvVal, xp: xpMax }), 'success');
-    };
-
-    section.querySelectorAll('.horae-rpg-lv-edit').forEach(btn => {
-        btn.addEventListener('click', () => _lvEditHandler(btn.dataset.char));
-    });
-
-    const addBtn = section.querySelector('.horae-rpg-lv-add');
-    if (addBtn) {
-        addBtn.addEventListener('click', () => {
-            const charName = prompt(t('label.npcName') + ':');
-            if (!charName?.trim()) return;
-            _lvEditHandler(charName.trim());
-        });
-    }
-}
-
-/** 写入本楼 _rpgChanges 并刷新；不会改基线或其他楼的数据 */
-function commitRpgEdit(messageIndex, charName, fieldType, payload) {
-    const chat = horaeManager.getChat();
-    if (!chat?.length || messageIndex < 0 || messageIndex >= chat.length) return false;
-    const mes = chat[messageIndex];
-    if (!mes) return false;
-    if (!mes.horae_meta) mes.horae_meta = createEmptyMeta();
-    if (!mes.horae_meta._rpgChanges) mes.horae_meta._rpgChanges = {};
-    const ch = mes.horae_meta._rpgChanges;
-
-    switch (fieldType) {
-        case 'bar': {
-            if (!ch.bars) ch.bars = {};
-            if (!ch.bars[charName]) ch.bars[charName] = {};
-            ch.bars[charName][payload.key] = [payload.cur, payload.max, payload.desc || ''];
-            break;
-        }
-        case 'status': {
-            if (!ch.status) ch.status = {};
-            ch.status[charName] = [...(payload.effects || [])];
-            break;
-        }
-        case 'level': {
-            if (!ch.levels) ch.levels = {};
-            ch.levels[charName] = payload.value;
-            break;
-        }
-        case 'xp': {
-            if (!ch.xp) ch.xp = {};
-            ch.xp[charName] = [payload.cur, payload.max];
-            break;
-        }
-        default: return false;
-    }
-
-    horaeManager.rebuildRpgData();
-    injectHoraeRpgLinePatch(messageIndex, _buildRpgLinePatchForEdit(charName, fieldType, payload));
-    getContext().saveChat();
-    updateAllRpgHuds();
-    refreshAllDisplays();
-    return true;
-}
-
-function _snapAt(messageIndex) {
-    const chat = horaeManager.getChat();
-    if (!chat?.length) return null;
-    return _buildRpgSnapshotMap(chat).get(messageIndex) || null;
-}
-
-let _rpgHudEventsBound = false;
-function _ensureRpgHudEventsBound() {
-    if (_rpgHudEventsBound) return;
-    _rpgHudEventsBound = true;
-
-    document.addEventListener('click', (e) => {
-        const trigger = e.target.closest('.horae-rpg-hud [data-rpg-action]');
-        if (!trigger) return;
-        const hud = trigger.closest('.horae-rpg-hud');
-        if (!hud) return;
-        const mesEl = hud.closest('.mes');
-        const mesId = mesEl ? parseInt(mesEl.getAttribute('mesid')) : NaN;
-        const action = trigger.dataset.rpgAction;
-
-        if (action === 'toggle-hud') {
-            const willExpand = !hud.classList.contains('expanded');
-            hud.classList.toggle('expanded', willExpand);
-            if (!willExpand) hud.classList.remove('editing');
-            if (!isNaN(mesId)) {
-                if (willExpand) {
-                    _rpgHudExpandedMsgs.add(mesId);
-                } else {
-                    _rpgHudExpandedMsgs.delete(mesId);
-                    _rpgHudEditingMsgs.delete(mesId);
-                }
-            }
-        } else if (action === 'edit-toggle') {
-            hud.classList.add('expanded');
-            const willEdit = !hud.classList.contains('editing');
-            hud.classList.toggle('editing', willEdit);
-            if (!isNaN(mesId)) {
-                _rpgHudExpandedMsgs.add(mesId);
-                if (willEdit) _rpgHudEditingMsgs.add(mesId);
-                else _rpgHudEditingMsgs.delete(mesId);
-            }
-        } else if (action === 'reveal-more') {
-            const wrap = trigger.parentElement;
-            const extra = wrap?.querySelector('.horae-rpg-hud-status-chips-extra');
-            if (extra) extra.hidden = false;
-            trigger.style.display = 'none';
-            const row = trigger.closest('.horae-rpg-hud-row');
-            const char = row?.dataset?.char;
-            if (!isNaN(mesId) && char) _rpgHudRevealedMore.add(`${mesId}:${char}`);
-        } else if (action === 'del-status') {
-            const row = trigger.closest('.horae-rpg-hud-row');
-            const char = row?.dataset?.char;
-            const text = trigger.dataset.text;
-            if (isNaN(mesId) || !char || text == null) return;
-            const cur = _snapAt(mesId)?.status?.[char] || [];
-            const next = cur.filter(x => x !== text);
-            if (next.length !== cur.length) commitRpgEdit(mesId, char, 'status', { effects: next });
-        } else if (action === 'add-status') {
-            const row = trigger.closest('.horae-rpg-hud-row');
-            const char = row?.dataset?.char;
-            if (isNaN(mesId) || !char) return;
-            const v = (prompt(t('placeholder.rpgStatusAdd')) || '').trim();
-            if (!v) return;
-            const cur = _snapAt(mesId)?.status?.[char] || [];
-            if (cur.includes(v)) return;
-            commitRpgEdit(mesId, char, 'status', { effects: [...cur, v] });
-        }
-        e.stopPropagation();
-    });
-
-    document.addEventListener('change', (e) => {
-        const input = e.target.closest('.horae-rpg-hud .horae-rpg-hud-edit-input');
-        if (!input) return;
-        const hud = input.closest('.horae-rpg-hud');
-        const mesEl = hud?.closest('.mes');
-        const mesId = mesEl ? parseInt(mesEl.getAttribute('mesid')) : NaN;
-        const row = input.closest('.horae-rpg-hud-row');
-        const char = row?.dataset?.char;
-        if (isNaN(mesId) || !char) return;
-        const kind = input.dataset.editKind;
-        const key = input.dataset.editKey || '';
-        const num = parseInt(input.value);
-        if (isNaN(num) || num < 0) {
-            showToast(t('toast.invalidLevelNumber'), 'warning');
-            return;
-        }
-        const snap = _snapAt(mesId);
-        if (kind === 'bar-cur' || kind === 'bar-max') {
-            const bar = snap?.bars?.[char]?.[key] || [0, 100, ''];
-            const cur = kind === 'bar-cur' ? num : (bar[0] || 0);
-            const max = Math.max(1, kind === 'bar-max' ? num : (bar[1] || 100));
-            commitRpgEdit(mesId, char, 'bar', { key, cur: Math.max(0, Math.min(cur, max)), max, desc: bar[2] || '' });
-        } else if (kind === 'level') {
-            commitRpgEdit(mesId, char, 'level', { value: num });
-        } else if (kind === 'xp-cur' || kind === 'xp-max') {
-            const xp = snap?.xp?.[char] || [0, 100];
-            const cur = kind === 'xp-cur' ? num : (xp[0] || 0);
-            const max = Math.max(1, kind === 'xp-max' ? num : (xp[1] || 100));
-            commitRpgEdit(mesId, char, 'xp', { cur: Math.max(0, Math.min(cur, max)), max });
-        }
-    });
-
-    document.addEventListener('keydown', (e) => {
-        if (e.key !== 'Enter') return;
-        const input = e.target.closest('.horae-rpg-hud .horae-rpg-hud-edit-input');
-        if (!input) return;
-        e.preventDefault();
-        input.blur();
-    });
-}
-
-function _buildRpgHudControlsHtml() {
-    const editTitle = escapeHtml(t('common.edit'));
-    const toggleTitle = escapeHtml(t('ui.toggleExpand'));
-    return `<div class="horae-rpg-hud-controls"><button type="button" class="horae-rpg-hud-ctrl horae-rpg-hud-edit-btn" data-rpg-action="edit-toggle" title="${editTitle}"><i class="fa-solid fa-pen-to-square"></i></button><button type="button" class="horae-rpg-hud-ctrl horae-rpg-hud-toggle" data-rpg-action="toggle-hud" title="${toggleTitle}"><i class="fa-solid fa-chevron-down"></i></button></div>`;
-}
-
-function _decorateRpgHudPostRender(hudEl, messageIndex) {
-    if (!hudEl) return;
-    const w = Math.max(50, Math.min(100, settings.panelWidth || 100));
-    if (w < 100) hudEl.style.maxWidth = `${w}%`;
-    const ofs = Math.max(0, settings.panelOffset || 0);
-    if (ofs > 0) hudEl.style.marginLeft = `${ofs}px`;
-    if (isLightMode()) hudEl.classList.add('horae-light');
-    if (_rpgHudExpandedMsgs.has(messageIndex)) hudEl.classList.add('expanded');
-    if (_rpgHudEditingMsgs.has(messageIndex)) hudEl.classList.add('editing');
-    hudEl.querySelectorAll('.horae-rpg-hud-row').forEach(row => {
-        const char = row.dataset.char;
-        if (char && _rpgHudRevealedMore.has(`${messageIndex}:${char}`)) {
-            const more = row.querySelector('[data-rpg-action="reveal-more"]');
-            const extra = row.querySelector('.horae-rpg-hud-status-chips-extra');
-            if (more) more.style.display = 'none';
-            if (extra) extra.hidden = false;
-        }
-    });
-    _ensureRpgHudEventsBound();
-}
-
-/** 详情态最多直显 chip 数，超出折叠为 +N */
-const RPG_HUD_DETAIL_CHIP_LIMIT = 5;
-/** session 内记忆已展开的消息索引（刷新/切对话清零） */
-const _rpgHudExpandedMsgs = new Set();
-/** session 内记忆已进入编辑态的消息索引（保证 commit 后重渲染仍保留编辑态） */
-const _rpgHudEditingMsgs = new Set();
-/** session 内记忆已展开 +N 隐藏 chip 的 (msgIndex,charName) 组合 */
-const _rpgHudRevealedMore = new Set();
-
-/** chip 标准结构（含可隐藏的 × 删除按钮） */
-function _renderEffectChip(eff) {
-    const text = escapeHtml(eff.text);
-    const delTitle = escapeHtml(t('common.delete'));
-    return `<span class="horae-rpg-hud-effect-chip" data-sev="${eff.sev}">`
-        + `<i class="fa-solid ${eff.icon}"></i>`
-        + `<span class="horae-rpg-hud-effect-text">${text}</span>`
-        + `<button type="button" class="horae-rpg-hud-chip-del" data-rpg-action="del-status" data-text="${text}" title="${delTitle}"><i class="fa-solid fa-xmark"></i></button>`
-        + `</span>`;
-}
-
-/** 数值文本 + 同名隐藏 input；inputs 在 .editing 状态下显示替换 */
-function _renderEditableVal(cur, max, kindCur, kindMax, key) {
-    const keyAttr = key ? ` data-edit-key="${escapeHtml(key)}"` : '';
-    return `<span class="horae-rpg-hud-val">`
-        + `<span class="horae-rpg-hud-val-display">${cur}/${max}</span>`
-        + `<span class="horae-rpg-hud-val-edit">`
-        + `<input class="horae-rpg-hud-edit-input" type="number" inputmode="numeric" min="0" data-edit-kind="${kindCur}"${keyAttr} value="${cur}">`
-        + `<span class="horae-rpg-hud-val-sep">/</span>`
-        + `<input class="horae-rpg-hud-edit-input" type="number" inputmode="numeric" min="1" data-edit-kind="${kindMax}"${keyAttr} value="${max}">`
-        + `</span>`
-        + `</span>`;
-}
-
-/**
- * 构建单个角色在 HUD 中的 HTML
- * 布局: 角色名(+Lv+极简状态徽章+货币) | XP条 | 属性条 | 详情chip(仅 .expanded 时显示)
- * 编辑入口：所有数值文本旁同时渲染 input（默认 hidden，由 .horae-rpg-hud.editing 接管）
- */
-function _buildCharHudHtml(name, rpg) {
-    const bars = rpg.bars[name] || {};
-    const effects = rpg.status?.[name] || [];
-    const charLv = rpg.levels?.[name];
-    const charXp = rpg.xp?.[name];
-    const charCur = rpg.currency?.[name] || {};
-    const denomCfg = rpg.currencyConfig?.denominations || [];
-    const sendLvl = !!settings.sendRpgLevel;
-    const sendCur = !!settings.sendRpgCurrency;
-
-    const dedupedEffects = dedupeStatusForHud(effects);
-    const mostSevere = pickMostSevereStatus(dedupedEffects);
-    const effectCount = dedupedEffects.length;
-
-    let html = `<div class="horae-rpg-hud-row" data-char="${escapeHtml(name)}">`;
-
-    html += '<div class="horae-rpg-hud-header">';
-    html += `<span class="horae-rpg-hud-name">${escapeHtml(name)}</span>`;
-    if (sendLvl && charLv != null) {
-        html += `<span class="horae-rpg-hud-lv-badge">`
-            + `<span class="horae-rpg-hud-lv-display">Lv.${charLv}</span>`
-            + `<input class="horae-rpg-hud-edit-input horae-rpg-hud-lv-input" type="number" inputmode="numeric" min="0" data-edit-kind="level" value="${charLv}">`
-            + `</span>`;
-    }
-    if (mostSevere) {
-        const summaryTitle = effectCount > 1
-            ? `${mostSevere.text} +${effectCount - 1}`
-            : mostSevere.text;
-        html += `<span class="horae-rpg-hud-status-compact" data-sev="${mostSevere.sev}" title="${escapeHtml(summaryTitle)}">`;
-        html += `<i class="fa-solid ${mostSevere.icon} horae-rpg-hud-status-compact-icon"></i>`;
-        if (effectCount > 1) html += `<span class="horae-rpg-hud-status-count">${effectCount}</span>`;
-        html += '</span>';
-    }
-    if (sendCur && denomCfg.length > 0) {
-        let curHtml = '';
-        for (const d of denomCfg) {
-            const v = charCur[d.name];
-            if (v == null) continue;
-            curHtml += `<span class="horae-rpg-hud-cur-tag">${d.emoji || '💰'}${escapeHtml(String(v))}</span>`;
-        }
-        if (curHtml) html += `<span class="horae-rpg-hud-right">${curHtml}</span>`;
-    }
-    html += '</div>';
-
-    if (sendLvl && charXp && charXp[1] > 0) {
-        const pct = Math.min(100, Math.round(charXp[0] / charXp[1] * 100));
-        html += `<div class="horae-rpg-hud-bar horae-rpg-hud-xp">`
-            + `<span class="horae-rpg-hud-lbl">XP</span>`
-            + `<div class="horae-rpg-hud-track"><div class="horae-rpg-hud-fill" style="width:${pct}%;background:#a78bfa;"></div></div>`
-            + _renderEditableVal(charXp[0], charXp[1], 'xp-cur', 'xp-max', '')
-            + `</div>`;
-    }
-
-    for (const [type, val] of Object.entries(bars)) {
-        const label = getRpgBarName(type, val[2]);
-        const cur = val[0], max = val[1];
-        const pct = max > 0 ? Math.min(100, Math.round(cur / max * 100)) : 0;
-        const color = getRpgBarColor(type);
-        html += `<div class="horae-rpg-hud-bar">`
-            + `<span class="horae-rpg-hud-lbl">${escapeHtml(label)}</span>`
-            + `<div class="horae-rpg-hud-track"><div class="horae-rpg-hud-fill" style="width:${pct}%;background:${color};"></div></div>`
-            + _renderEditableVal(cur, max, 'bar-cur', 'bar-max', type)
-            + `</div>`;
-    }
-
-    const isEmpty = dedupedEffects.length === 0;
-    const addTitle = escapeHtml(t('common.add'));
-    html += `<div class="horae-rpg-hud-status-section${isEmpty ? ' empty' : ''}">`;
-    html += `<span class="horae-rpg-hud-status-section-label">${escapeHtml(t('ui.statusList'))}</span>`;
-    html += '<div class="horae-rpg-hud-status-chips">';
-    if (!isEmpty) {
-        const visible = dedupedEffects.slice(0, RPG_HUD_DETAIL_CHIP_LIMIT);
-        const hidden = dedupedEffects.slice(RPG_HUD_DETAIL_CHIP_LIMIT);
-        for (const e of visible) html += _renderEffectChip(e);
-        if (hidden.length > 0) {
-            const moreTitles = hidden.map(h => h.text).join('\n');
-            html += `<span class="horae-rpg-hud-effect-chip horae-rpg-hud-effect-more" data-rpg-action="reveal-more" title="${escapeHtml(moreTitles)}">+${hidden.length}</span>`;
-            html += '<span class="horae-rpg-hud-status-chips-extra" hidden>';
-            for (const e of hidden) html += _renderEffectChip(e);
-            html += '</span>';
-        }
-    }
-    html += `<button type="button" class="horae-rpg-hud-chip-add" data-rpg-action="add-status" title="${addTitle}"><i class="fa-solid fa-plus"></i></button>`;
-    html += '</div>';
-    html += '</div>';
-
-    html += '</div>';
-    return html;
-}
-
-/**
- * 从 present 列表与 RPG 数据中匹配在场角色
- */
-function _matchPresentChars(present, rpg) {
-    const userName = getContext().name1 || '';
-    const allRpgNames = new Set([
-        ...Object.keys(rpg.bars || {}), ...Object.keys(rpg.status || {}),
-        ...Object.keys(rpg.skills || {}), ...Object.keys(rpg.attributes || {}),
-        ...Object.keys(rpg.reputation || {}), ...Object.keys(rpg.equipment || {}),
-        ...Object.keys(rpg.levels || {}), ...Object.keys(rpg.xp || {}),
-        ...Object.keys(rpg.currency || {}),
-    ]);
-    const chars = [];
-    for (const p of present) {
-        const n = p.trim();
-        if (!n) continue;
-        let match = null;
-        if (allRpgNames.has(n)) match = n;
-        else if (n === userName && allRpgNames.has(userName)) match = userName;
-        else {
-            for (const rn of allRpgNames) {
-                if (rn.includes(n) || n.includes(rn)) { match = rn; break; }
-            }
-        }
-        if (match && !chars.includes(match)) chars.push(match);
-    }
-    return chars;
-}
-
-/** 为单个消息面板渲染 RPG HUD（简易状态条） */
-function renderRpgHud(messageEl, messageIndex) {
-    const old = messageEl.querySelector('.horae-rpg-hud');
-    if (old) old.remove();
-    if (!settings.rpgMode || settings.sendRpgBars === false) return;
-
-    const _hChat = horaeManager.getChat();
-    const chatLen = _hChat?.length || 0;
-    const skip = Math.max(0, chatLen - messageIndex - 1);
-    const rpg = horaeManager.getRpgStateAt(skip);
-    const _hCfgs = _hChat?.[0]?.horae_meta?._rpgConfigs;
-    if (!rpg.currencyConfig) rpg.currencyConfig = _hCfgs?.currencyConfig || _hChat?.[0]?.horae_meta?.rpg?.currencyConfig || { denominations: [] };
-
-    const meta = horaeManager.getMessageMeta(messageIndex);
-    const present = meta?.scene?.characters_present || [];
-    if (present.length === 0) return;
-
-    let chars = _matchPresentChars(present, rpg);
-    if (settings.rpgBarsUserOnly) {
-        const _huN = getContext().name1 || '';
-        chars = chars.filter(n => n === _huN);
-    }
-    if (chars.length === 0) return;
-
-    let html = '<div class="horae-rpg-hud">';
-    html += _buildRpgHudControlsHtml();
-    for (const name of chars) html += _buildCharHudHtml(name, rpg);
-    html += '</div>';
-
-    const panel = messageEl.querySelector('.horae-message-panel');
-    if (panel) {
-        panel.insertAdjacentHTML('beforebegin', html);
-        _decorateRpgHudPostRender(messageEl.querySelector('.horae-rpg-hud'), messageIndex);
-    }
-}
-
-/** 刷新所有可见面板的 RPG HUD */
-function updateAllRpgHuds() {
-    if (!settings.rpgMode || settings.sendRpgBars === false) return;
-    // 单次前向遍历构建每条消息的 RPG 累积快照
-    const chat = horaeManager.getChat();
-    if (!chat?.length) return;
-    const snapMap = _buildRpgSnapshotMap(chat);
-    document.querySelectorAll('.mes').forEach(mesEl => {
-        const id = parseInt(mesEl.getAttribute('mesid'));
-        if (!isNaN(id)) _renderRpgHudFromSnapshot(mesEl, id, snapMap.get(id));
-    });
-}
-
-/** 单次遍历构建消息→RPG快照的映射 */
-function _buildRpgSnapshotMap(chat) {
-    const map = new Map();
-    const baseRpg = chat[0]?.horae_meta?.rpg || {};
-    const acc = {
-        bars: {}, status: {}, skills: {}, attributes: {},
-        levels: { ...(baseRpg.levels || {}) },
-        xp: { ...(baseRpg.xp || {}) },
-        currency: {},
-    };
-    const resolve = (raw) => horaeManager._resolveRpgOwner(raw);
-    const _bCfgs = chat[0]?.horae_meta?._rpgConfigs;
-    const curConfig = _bCfgs?.currencyConfig || baseRpg.currencyConfig || { denominations: [] };
-    const validDenoms = new Set((curConfig.denominations || []).map(d => d.name));
-    const deletedCurrencies = _bCfgs?._deletedCurrencies || baseRpg._deletedCurrencies || [];
-    const isDeletedCurrencyAt = (name, messageIndex) => {
-        for (const item of deletedCurrencies || []) {
-            if (typeof item === 'string') {
-                if (item === name) return true;
-                continue;
-            }
-            if (item?.name === name && messageIndex <= (item.at ?? Number.MAX_SAFE_INTEGER)) return true;
-        }
-        return false;
-    };
-
-    for (let i = 0; i < chat.length; i++) {
-        const changes = chat[i]?.horae_meta?._rpgChanges;
-        if (changes && i > 0) {
-            for (const [raw, bd] of Object.entries(changes.bars || {})) {
-                const o = resolve(raw);
-                if (!acc.bars[o]) acc.bars[o] = {};
-                Object.assign(acc.bars[o], bd);
-            }
-            for (const [raw, ef] of Object.entries(changes.status || {})) {
-                acc.status[resolve(raw)] = ef;
-            }
-            for (const sk of (changes.skills || [])) {
-                const o = resolve(sk.owner);
-                if (!acc.skills[o]) acc.skills[o] = [];
-                const idx = acc.skills[o].findIndex(s => s.name === sk.name);
-                if (idx >= 0) { if (sk.level) acc.skills[o][idx].level = sk.level; if (sk.desc) acc.skills[o][idx].desc = sk.desc; }
-                else acc.skills[o].push({ name: sk.name, level: sk.level, desc: sk.desc });
-            }
-            for (const sk of (changes.removedSkills || [])) {
-                const o = resolve(sk.owner);
-                if (acc.skills[o]) acc.skills[o] = acc.skills[o].filter(s => s.name !== sk.name);
-            }
-            for (const [raw, vals] of Object.entries(changes.attributes || {})) {
-                const o = resolve(raw);
-                acc.attributes[o] = { ...(acc.attributes[o] || {}), ...vals };
-            }
-            for (const [raw, val] of Object.entries(changes.levels || {})) {
-                acc.levels[resolve(raw)] = val;
-            }
-            for (const [raw, val] of Object.entries(changes.xp || {})) {
-                acc.xp[resolve(raw)] = val;
-            }
-            for (const c of (changes.currency || [])) {
-                const o = resolve(c.owner);
-                if (isDeletedCurrencyAt(c.name, i)) continue;
-                if (validDenoms.size > 0 && !validDenoms.has(c.name)) continue;
-                if (!acc.currency[o]) acc.currency[o] = {};
-                if (c.isDelta) {
-                    acc.currency[o][c.name] = (acc.currency[o][c.name] || 0) + c.value;
-                } else {
-                    acc.currency[o][c.name] = c.value;
-                }
-            }
-        }
-        const snap = JSON.parse(JSON.stringify(acc));
-        snap.currencyConfig = curConfig;
-        map.set(i, snap);
-    }
-    return map;
-}
-
-/** 用预构建的快照渲染单条消息的 RPG HUD */
-function _renderRpgHudFromSnapshot(messageEl, messageIndex, rpg) {
-    const old = messageEl.querySelector('.horae-rpg-hud');
-    if (old) old.remove();
-    if (!rpg) return;
-
-    const meta = horaeManager.getMessageMeta(messageIndex);
-    const present = meta?.scene?.characters_present || [];
-    if (present.length === 0) return;
-
-    let chars = _matchPresentChars(present, rpg);
-    if (settings.rpgBarsUserOnly) {
-        const _huN = getContext().name1 || '';
-        chars = chars.filter(n => n === _huN);
-    }
-    if (chars.length === 0) return;
-
-    let html = '<div class="horae-rpg-hud">';
-    html += _buildRpgHudControlsHtml();
-    for (const name of chars) html += _buildCharHudHtml(name, rpg);
-    html += '</div>';
-
-    const panel = messageEl.querySelector('.horae-message-panel');
-    if (panel) {
-        panel.insertAdjacentHTML('beforebegin', html);
-        _decorateRpgHudPostRender(messageEl.querySelector('.horae-rpg-hud'), messageIndex);
-    }
-}
-
-/**
- * 刷新所有显示
- */
-/**
- * 一键瘦身：清理陈旧物品 + 压缩冗余元数据 + 重建派生数据，并回报前后体积。
- * 不删除任何楼层原文；被清理的物品进入黑名单，剧情再次提到会自动恢复。
- */
 async function runOneClickSlim() {
     const chat = horaeManager.getChat();
     if (!chat?.length) {
@@ -12578,7 +9991,6 @@ function addMessagePanel(messageEl, messageIndex) {
             if (isLightMode() && panelEl) {
                 panelEl.classList.add('horae-light');
             }
-            renderRpgHud(messageEl, messageIndex);
             refreshHoraePorts(messageEl);
         }
     } catch (err) {
@@ -13709,31 +11121,6 @@ function injectHoraeTagToMessage(messageId, meta) {
 }
 
 /** 把一次 HUD 编辑落到具体行：type 取自字段或 bar key，owner 用归一名 */
-function _buildRpgLinePatchForEdit(charName, fieldType, payload) {
-    switch (fieldType) {
-        case 'bar': {
-            const key = String(payload.key || '').trim();
-            if (!key) return null;
-            const cur = payload.cur ?? 0;
-            const max = payload.max ?? 0;
-            const desc = payload.desc ? `(${payload.desc})` : '';
-            return { type: key.toLowerCase(), owner: charName, newLine: `${key}:${charName}=${cur}/${max}${desc}` };
-        }
-        case 'status': {
-            const arr = Array.isArray(payload.effects) ? payload.effects.filter(Boolean) : [];
-            const val = arr.length ? arr.join('/') : '正常';
-            return { type: 'status', owner: charName, newLine: `status:${charName}=${val}` };
-        }
-        case 'level':
-            return { type: 'level', owner: charName, newLine: `level:${charName}=${payload.value}` };
-        case 'xp':
-            return { type: 'xp', owner: charName, newLine: `xp:${charName}=${payload.cur}/${payload.max}` };
-        default:
-            return null;
-    }
-}
-
-/** 解析单行 <horaerpg> 内容；只取 `prefix:owner=` 这层，不解释 value */
 function _parseRpgLineForMatch(line) {
     const m = String(line || '').trim().match(/^([a-zA-Z_]\w*):([^=]+)=/);
     if (!m) return null;
@@ -13741,53 +11128,6 @@ function _parseRpgLineForMatch(line) {
 }
 
 /** 把 patch 落到 mes 的 <horaerpg> 块：同实体行原位替换，多余同实体行丢弃，没匹配就追加 */
-function injectHoraeRpgLinePatch(messageId, patch) {
-    if (!patch) return;
-    try {
-        const chat = horaeManager.getChat();
-        if (!chat?.[messageId]) return;
-        const message = chat[messageId];
-        let mes = message.mes || '';
-        const m = mes.match(/<horaerpg>([\s\S]*?)<\/horaerpg>/i);
-
-        const targetOwner = horaeManager._resolveRpgOwner(patch.owner);
-        const isSameTarget = (line) => {
-            const parsed = _parseRpgLineForMatch(line);
-            if (!parsed || parsed.type !== patch.type) return false;
-            return horaeManager._resolveRpgOwner(parsed.owner) === targetOwner;
-        };
-
-        if (m) {
-            const lines = m[1].split('\n');
-            const result = [];
-            let placed = false;
-            for (const ln of lines) {
-                if (isSameTarget(ln)) {
-                    if (!placed) { result.push(patch.newLine); placed = true; }
-                } else {
-                    result.push(ln);
-                }
-            }
-            if (!placed) result.push(patch.newLine);
-            const body = result.join('\n').replace(/^\n+|\n+$/g, '');
-            mes = mes.replace(/<horaerpg>[\s\S]*?<\/horaerpg>/i, `<horaerpg>\n${body}\n</horaerpg>`);
-        } else {
-            mes = mes.trimEnd() + `\n\n<horaerpg>\n${patch.newLine}\n</horaerpg>`;
-        }
-
-        message.mes = mes;
-    } catch (error) {
-        console.error(`[Horae] 写入 horaerpg 标签失败:`, error);
-    }
-}
-
-// ============================================
-// 抽屉面板交互
-// ============================================
-
-/**
- * 打开/关闭抽屉（旧版兼容模式）
- */
 function openDrawerLegacy() {
     const drawerIcon = $('#horae_drawer_icon');
     const drawerContent = $('#horae_drawer_content');
@@ -14062,7 +11402,6 @@ function initSettingsEvents() {
         if (this.classList.contains('horae-rpg-config-min')) bar.min = n;
         if (this.classList.contains('horae-rpg-config-max')) bar.max = n;
         if (this.classList.contains('horae-rpg-config-default-max')) bar.defaultMax = n;
-        _normalizeRpgBarConfigInPlace();
         saveSettings();
         horaeManager.init(getContext(), settings);
         _refreshSystemPromptDisplay();
@@ -14090,7 +11429,6 @@ function initSettingsEvents() {
         if (settings.rpgBarConfig?.[i]) {
             settings.rpgBarConfig.splice(i, 1);
             saveSettings();
-            renderBarConfig();
             horaeManager.init(getContext(), settings);
             _refreshSystemPromptDisplay();
             updateTokenCounter();
@@ -14100,7 +11438,7 @@ function initSettingsEvents() {
     $('#horae-rpg-bar-reset').on('click', () => {
         if (!confirm(t('confirm.restoreDefaultBars'))) return;
         settings.rpgBarConfig = _getDefaultRpgBarConfig();
-        saveSettings(); renderBarConfig();
+        saveSettings();
         horaeManager.init(getContext(), settings); _refreshSystemPromptDisplay(); updateTokenCounter();
         showToast(t('toast.rpgBarsRestored'), 'success');
     });
@@ -14210,8 +11548,7 @@ function initSettingsEvents() {
                 const arr = JSON.parse(reader.result);
                 if (!Array.isArray(arr) || !arr.every(b => b.key && b.name)) throw new Error('invalid');
                 settings.rpgBarConfig = arr;
-                _normalizeRpgBarConfigInPlace();
-                saveSettings(); renderBarConfig();
+                saveSettings();
                 horaeManager.init(getContext(), settings); _refreshSystemPromptDisplay(); updateTokenCounter();
                 showToast(t('toast.rpgBarsImported', { n: arr.length }), 'success');
             } catch (e) { showToast(t('toast.importFailed', { error: e.message }), 'error'); }
@@ -14223,7 +11560,7 @@ function initSettingsEvents() {
     $('#horae-rpg-attr-reset').on('click', () => {
         if (!confirm(t('confirm.restoreDefaultAttrs'))) return;
         settings.rpgAttributeConfig = _getDefaultRpgAttrConfig();
-        saveSettings(); renderAttrConfig();
+        saveSettings();
         horaeManager.init(getContext(), settings); _refreshSystemPromptDisplay(); updateTokenCounter();
         showToast(t('toast.rpgBarsRestored'), 'success');
     });
@@ -14244,7 +11581,7 @@ function initSettingsEvents() {
                 const arr = JSON.parse(reader.result);
                 if (!Array.isArray(arr) || !arr.every(a => a.key && a.name)) throw new Error('invalid');
                 settings.rpgAttributeConfig = arr;
-                saveSettings(); renderAttrConfig();
+                saveSettings();
                 horaeManager.init(getContext(), settings); _refreshSystemPromptDisplay(); updateTokenCounter();
                 showToast(t('toast.rpgAttrsImported', { n: arr.length }), 'success');
             } catch (e) { showToast(t('toast.importFailed', { error: e.message }), 'error'); }
@@ -14260,7 +11597,6 @@ function initSettingsEvents() {
         for (let n = 1; existing.has(newKey); n++) newKey = `bar${n}`;
         settings.rpgBarConfig.push({ key: newKey, name: newKey.toUpperCase(), color: '#a78bfa', min: 0, max: 9999, defaultMax: 100, required: true, desc: '' });
         saveSettings();
-        renderBarConfig();
         horaeManager.init(getContext(), settings);
         _refreshSystemPromptDisplay();
         updateTokenCounter();
@@ -14308,7 +11644,6 @@ function initSettingsEvents() {
             chat[0].horae_meta.rpg.attributes[name] = { ...(chat[0].horae_meta.rpg.attributes[name] || {}), ...vals };
             getContext().saveChat();
             form.style.display = 'none';
-            updateRpgDisplay();
             showToast(t('toast.saveSuccess'), 'success');
         });
         form.querySelector('#horae-rpg-charattr-cancel-inline').addEventListener('click', () => {
@@ -14365,7 +11700,6 @@ function initSettingsEvents() {
             chat[0].horae_meta.rpg.attributes[owner] = { ...(chat[0].horae_meta.rpg.attributes[owner] || {}), ...vals };
             getContext().saveChat();
             form.style.display = 'none';
-            updateRpgDisplay();
             showToast(t('toast.saveSuccess'), 'success');
         });
         form.querySelector('#horae-rpg-charattr-cancel').addEventListener('click', () => {
@@ -14405,7 +11739,6 @@ function initSettingsEvents() {
             });
             getContext().saveChat();
             form.style.display = 'none';
-            updateRpgDisplay();
             showToast(t('toast.saveSuccess'), 'success');
         });
         form.querySelector('#horae-rpg-skill-cancel').addEventListener('click', () => {
@@ -14424,10 +11757,7 @@ function initSettingsEvents() {
             if (!rpg._deletedSkills.some(d => d.owner === owner && d.name === skillName)) {
                 rpg._deletedSkills.push({ owner, name: skillName });
             }
-            const _cfgDel = _ensureRpgConfigs();
-            if (_cfgDel) _cfgDel._deletedSkills = rpg._deletedSkills;
             getContext().saveChat();
-            updateRpgDisplay();
         }
     });
 
@@ -14458,7 +11788,7 @@ function initSettingsEvents() {
         const i = parseInt(this.dataset.idx);
         if (settings.rpgAttributeConfig?.[i]) {
             settings.rpgAttributeConfig.splice(i, 1);
-            saveSettings(); renderAttrConfig();
+            saveSettings();
             horaeManager.init(getContext(), settings); _refreshSystemPromptDisplay(); updateTokenCounter();
         }
     });
@@ -14468,26 +11798,21 @@ function initSettingsEvents() {
         let nk = 'attr1';
         for (let n = 1; existing.has(nk); n++) nk = `attr${n}`;
         settings.rpgAttributeConfig.push({ key: nk, name: nk.toUpperCase(), desc: '' });
-        saveSettings(); renderAttrConfig();
+        saveSettings();
         horaeManager.init(getContext(), settings); _refreshSystemPromptDisplay(); updateTokenCounter();
     });
     $('#horae-rpg-attr-view-toggle').on('click', () => {
         settings.rpgAttrViewMode = settings.rpgAttrViewMode === 'radar' ? 'text' : 'radar';
-        saveSettings(); updateRpgDisplay();
+        saveSettings();
     });
     // 声望系统事件绑定
-    _bindReputationConfigEvents();
     // 装备栏事件绑定
-    _bindEquipmentEvents();
     // 货币系统事件绑定
-    _bindCurrencyEvents();
     // 属性面板开关
     $('#horae-setting-rpg-attrs').on('change', function () {
         settings.sendRpgAttributes = this.checked;
         saveSettings();
-        _syncRpgTabVisibility();
         horaeManager.init(getContext(), settings); _refreshSystemPromptDisplay(); updateTokenCounter();
-        updateRpgDisplay();
     });
     // RPG 自定义提示词
     $('#horae-custom-rpg-prompt').on('input', function () {
@@ -14764,13 +12089,10 @@ function initSettingsEvents() {
         for (const k of _SETTINGS_EXPORT_KEYS) {
             settings[k] = JSON.parse(JSON.stringify(DEFAULT_SETTINGS[k]));
         }
-        _ensureLocalizedRpgDefaults({ force: true });
         _normalizeRpgSettingsInPlace();
         await ensurePromptDefaults(detectEffectiveAiLang(settings));
         saveSettings();
         syncSettingsToUI();
-        try { renderBarConfig(); } catch (_) { }
-        try { renderAttrConfig(); } catch (_) { }
         horaeManager.init(getContext(), settings);
         _refreshSystemPromptDisplay();
         updateTokenCounter();
@@ -14995,11 +12317,9 @@ function initSettingsEvents() {
         saveSettings();
         $('#horae-rpg-sub-options').toggle(this.checked);
         $('#horae-rpg-prompt-group').toggle(this.checked);
-        _syncRpgTabVisibility();
         horaeManager.init(getContext(), settings);
         _refreshSystemPromptDisplay();
         updateTokenCounter();
-        if (this.checked) updateRpgDisplay();
     });
     // RPG 仅限主角 - 总开关联动所有子模块
     const _rpgUoKeys = ['rpgBarsUserOnly', 'rpgSkillsUserOnly', 'rpgAttrsUserOnly', 'rpgReputationUserOnly', 'rpgEquipmentUserOnly', 'rpgLevelUserOnly', 'rpgCurrencyUserOnly'];
@@ -15014,7 +12334,6 @@ function initSettingsEvents() {
         horaeManager.init(getContext(), settings);
         _refreshSystemPromptDisplay();
         updateTokenCounter();
-        updateRpgDisplay();
     }
     $('#horae-setting-rpg-user-only').on('change', function () {
         const val = this.checked;
@@ -15050,32 +12369,26 @@ function initSettingsEvents() {
             settings[m.settingKey] = this.checked;
             $(`#${m.uoId}`).closest('label').toggle(this.checked);
             saveSettings();
-            _syncRpgTabVisibility();
             horaeManager.init(getContext(), settings);
             _refreshSystemPromptDisplay();
             updateTokenCounter();
-            updateRpgDisplay();
         });
     }
     $('#horae-setting-rpg-stronghold').on('change', function () {
         settings.sendRpgStronghold = this.checked;
         saveSettings();
-        _syncRpgTabVisibility();
         horaeManager.init(getContext(), settings);
         _refreshSystemPromptDisplay();
         updateTokenCounter();
-        updateRpgDisplay();
     });
     $('#horae-setting-rpg-dice').on('change', function () {
         settings.rpgDiceEnabled = this.checked;
         saveSettings();
-        renderDicePanel();
     });
     $('#horae-dice-reset-pos').on('click', () => {
         settings.dicePosX = null;
         settings.dicePosY = null;
         saveSettings();
-        renderDicePanel();
         showToast(t('toast.saveSuccess'), 'success');
     });
 
@@ -15988,15 +13301,12 @@ async function _applySettingsPayload(payload, opts = {}) {
     _normalizePromptSettingsInPlace();
     _normalizeVectorRecallPresetsInPlace();
     _migrateLegacyVectorSettings(settings);
-    _ensureLocalizedRpgDefaults();
     _normalizeRpgSettingsInPlace();
     await ensurePromptDefaults(detectEffectiveAiLang(settings));
 
     if (!opts.skipSave) saveSettings();
     if (!opts.skipUI) {
         try { syncSettingsToUI(); } catch (_) { }
-        try { renderBarConfig(); } catch (_) { }
-        try { renderAttrConfig(); } catch (_) { }
         try { horaeManager.init(getContext(), settings); } catch (_) { }
         try { _refreshSystemPromptDisplay(); } catch (_) { }
         try { updateTokenCounter(); } catch (_) { }
@@ -16798,7 +14108,6 @@ function syncSettingsToUI() {
     $('#horae-setting-rpg-stronghold').prop('checked', !!settings.sendRpgStronghold);
     $('#horae-setting-rpg-dice').prop('checked', !!settings.rpgDiceEnabled);
     $('#horae-rpg-prompt-group').toggle(!!settings.rpgMode);
-    _syncRpgTabVisibility();
 
     // 自动摘要
     $('#horae-setting-auto-summary').prop('checked', !!settings.autoSummaryEnabled);
@@ -21883,8 +19192,6 @@ async function onPromptReady(eventData) {
             }
         }
 
-        const eqAutoApplied = _autoApplyEquipmentTemplatesByRace({ persist: false });
-        if (eqAutoApplied && getContext()?.saveChat) await getContext().saveChat();
 
         const rawDataPrompt = horaeManager.generateCompactPrompt(skipLast);
         const timelineMode = settings.timelineInjectionMode === 'separate' ? 'separate' : 'inline';
@@ -22124,7 +19431,6 @@ async function onChatChanged() {
         }
         refreshAllDisplays();
         renderCustomTablesList();
-        renderDicePanel();
         _snapshotCurrentChatMessageRefs();
 
         // Lite：加载聊天后按规则清理长期未变更的物品（黑名单，不删原始记录）
@@ -22425,7 +19731,7 @@ jQuery(async () => {
     _i18nReady = true;
     await initPromptDefaults(pluginBasePath, detectEffectiveAiLang(settings));
 
-    if (_ensureLocalizedRpgDefaults({ force: _isFirstTimeUser }) || _normalizeRpgSettingsInPlace()) {
+    if (_normalizeRpgSettingsInPlace()) {
         saveSettings();
     }
 
@@ -22510,7 +19816,6 @@ jQuery(async () => {
         setTimeout(() => _initVectorModel(), 1000);
     }
 
-    renderDicePanel();
 
     // 新用户导航教学（仅完全没用过 Horae 的全新用户触发）
     if (_isFirstTimeUser) {
