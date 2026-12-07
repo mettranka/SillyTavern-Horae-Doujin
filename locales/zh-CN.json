@@ -1,4 +1,4 @@
-﻿{
+{
     "plugin": {
         "name": "Horae 时光记忆",
         "version_prefix": "v"
@@ -12,6 +12,8 @@
         "rpg": "RPG",
         "canon": "同人",
         "stats": "数值",
+        "cognition": "认知",
+        "quotes": "台词",
         "settings": "设置"
     },
     "status": {

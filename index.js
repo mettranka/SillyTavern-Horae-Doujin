@@ -12,7 +12,7 @@ import { slideToggle } from '/lib.js';
 
 import { horaeManager, createEmptyMeta, getItemBaseName } from './core/horaeManager.js';
 import { capTextToBudget } from './core/injectBudget.js';
-import { getLiteSystemPrompt, getCanonRules, getStatsRules } from './core/liteSystemPrompt.js';
+import { getLiteSystemPrompt, getCanonRules, getStatsRules, getCognitionRules, getQuotesRules } from './core/liteSystemPrompt.js';
 import { vectorManager } from './core/vectorManager.js';
 import { calculateRelativeTime, calculateDetailedRelativeTime, formatRelativeTime, generateTimeReference, getCurrentSystemTime, formatStoryDate, formatFullDateTime, parseStoryDate } from './utils/timeUtils.js';
 import { t, tForLang, initI18n, getLanguage, isZhLocale, setLanguage, detectEffectiveAiLangIsZh, detectEffectiveAiLang } from './core/i18n.js';
@@ -268,12 +268,15 @@ const DEFAULT_SETTINGS = {
         agendaLimit: 12,
         timelineImportantLimit: 30,
         timelineNormalLimit: 5,
+        quoteLimit: 6,
         recallMaxChars: 1200,
         skipAntiParaphrase: true,
     },
-    // Lite 可选模块（默认开启；无数据时零 token，可在设置页关闭）
+    // Lite 可选模块（默认开启；无数据时零注入，可在设置页关闭）
     canonEnabled: true,    // 同人差分：记录「原作设定 vs 本作现状」
     statsEnabled: true,    // 数值面板：只记录数值（积分/能量/声望…），不含好感度
+    cognitionEnabled: true, // 认知边界：记录「上帝视角写了、但谁不知道」，防上帝视角泄露
+    quotesEnabled: true,    // 关键台词：只记真正出彩的台词，宁缺毋滥
     // Lite 自动清理：重要物品保留，长期未变更的普通物品从聚合/注入中移除
     liteCleanup: {
         enabled: true,
@@ -9917,6 +9920,7 @@ async function runOneClickSlim() {
         '一键瘦身将执行：',
         '· 清理长期未变更的普通物品（重要物品保留）',
         '· 压缩场景记忆 / 关系网络中的冗余条目',
+        '· 关键台词只留置顶与最新的，认知边界丢掉已公开的',
         '· 裁剪清理日志',
         '· 重建派生数据（关系、场景记忆、数值）',
         '',
@@ -9965,6 +9969,37 @@ async function runOneClickSlim() {
         const rest = meta.relationships.filter(r => !r?._userEdited).slice(-Math.max(0, 200 - edited.length));
         meta.relationships = [...edited, ...rest];
         trimmedSections++;
+    }
+    // 关键台词：置顶全留，其余按时间保留最新 N 条；顺手去掉空白与重复
+    if (meta.quotes && Array.isArray(meta.quotes.entries)) {
+        const MAX_QUOTES = 120;
+        const before = meta.quotes.entries.length;
+        const seen = new Set();
+        let kept = [];
+        for (const e of meta.quotes.entries) {
+            const text = String(e?.text || '').trim();
+            if (!text) continue;
+            const key = text.replace(/[\s，。、,.!！?？「」『』"'（）()：:；;…—\-－]/g, '');
+            if (!key || seen.has(key)) continue;
+            seen.add(key);
+            kept.push(e);
+        }
+        if (kept.length > MAX_QUOTES) {
+            const pinned = kept.filter(e => e.pinned);
+            const rest = kept.filter(e => !e.pinned);
+            const keep = Math.max(0, MAX_QUOTES - pinned.length);
+            kept = [...pinned, ...rest.slice(-keep)];
+        }
+        meta.quotes.entries = kept;
+        if (kept.length !== before) trimmedSections++;
+    }
+    // 认知边界：名单为空的（都知道了）直接丢，再按条数上限保留最新的
+    if (meta.cognition && Array.isArray(meta.cognition.entries)) {
+        const before = meta.cognition.entries.length;
+        let kept = meta.cognition.entries.filter(e => Array.isArray(e?.unknown) && e.unknown.length > 0 && String(e.fact || '').trim());
+        if (kept.length > 200) kept = kept.slice(-200);
+        meta.cognition.entries = kept;
+        if (kept.length !== before) trimmedSections++;
     }
 
     try {
@@ -10044,11 +10079,85 @@ function _downloadJson(obj, filename) {
 
 function updateLiteTabVisibility() {
     const active = $('.horae-tab.active').data('tab');
-    $('#horae-tab-btn-canon').toggle(!!settings.canonEnabled);
-    $('#horae-tab-btn-stats').toggle(!!settings.statsEnabled);
-    if ((active === 'canon' && !settings.canonEnabled) || (active === 'stats' && !settings.statsEnabled)) {
+    const states = {
+        canon: !!settings.canonEnabled,
+        stats: !!settings.statsEnabled,
+        cognition: !!settings.cognitionEnabled,
+        quotes: !!settings.quotesEnabled,
+    };
+    for (const [tab, on] of Object.entries(states)) {
+        $(`#horae-tab-btn-${tab}`).toggle(on);
+        $(`#horae-tab-${tab}`).toggle(on);
+    }
+    if (active in states && !states[active]) {
         $('.horae-tab[data-tab="status"]').trigger('click');
     }
+}
+
+/** 取（必要时创建）chat[0] 上的认知边界容器；没有打开的聊天时返回 null */
+function _ensureCognitionBox() {
+    const chat = horaeManager.getChat();
+    if (!chat?.length) return null;
+    if (!chat[0].horae_meta) chat[0].horae_meta = createEmptyMeta();
+    const box = chat[0].horae_meta.cognition
+        || (chat[0].horae_meta.cognition = { entries: [] });
+    if (!Array.isArray(box.entries)) box.entries = [];
+    return box;
+}
+
+/** 取（必要时创建）chat[0] 上的关键台词容器；没有打开的聊天时返回 null */
+function _ensureQuotesBox() {
+    const chat = horaeManager.getChat();
+    if (!chat?.length) return null;
+    if (!chat[0].horae_meta) chat[0].horae_meta = createEmptyMeta();
+    const box = chat[0].horae_meta.quotes
+        || (chat[0].horae_meta.quotes = { entries: [] });
+    if (!Array.isArray(box.entries)) box.entries = [];
+    return box;
+}
+
+function renderCognitionTab() {
+    const listEl = document.getElementById('horae-cognition-list');
+    if (!listEl) return;
+    const entries = horaeManager.getCognition().entries || [];
+    if (entries.length === 0) {
+        listEl.innerHTML = `<div class="horae-empty-state">
+            <i class="fa-solid fa-brain"></i>
+            <span>还没有记录。AI 写出「上帝视角才有的信息」时会输出 know: 行；也可以在上面手动添加。</span>
+        </div>`;
+        return;
+    }
+    listEl.innerHTML = entries.map((e, i) => `
+        <div class="horae-cognition-row" data-index="${i}">
+            <input type="text" class="horae-text-input horae-cog-fact" value="${escapeHtml(e.fact || '')}" placeholder="事实">
+            <input type="text" class="horae-text-input horae-cog-unknown" value="${escapeHtml((e.unknown || []).join(','))}" placeholder="不知道的人">
+            <label class="horae-canon-enabled"><input type="checkbox" class="horae-cog-enabled" ${e.enabled !== false ? 'checked' : ''}>启用</label>
+            <button class="horae-icon-btn horae-cog-del" title="删除"><i class="fa-solid fa-trash-can"></i></button>
+        </div>`).join('');
+}
+
+function renderQuotesTab() {
+    const listEl = document.getElementById('horae-quotes-list');
+    if (!listEl) return;
+    const entries = (horaeManager.getQuotes().entries || []).slice().sort(
+        (a, b) => ((b.pinned ? 1 : 0) - (a.pinned ? 1 : 0))
+            || ((Number(b.createdAt) || 0) - (Number(a.createdAt) || 0)));
+    if (entries.length === 0) {
+        listEl.innerHTML = `<div class="horae-empty-state">
+            <i class="fa-solid fa-quote-left"></i>
+            <span>还没有台词。AI 遇到真正出彩的句子会输出 quote: 行；也可以在上面手动添加。</span>
+        </div>`;
+        return;
+    }
+    listEl.innerHTML = entries.map(e => `
+        <div class="horae-quote-row" data-id="${escapeHtml(e.id || '')}">
+            <button class="horae-icon-btn horae-quote-pin ${e.pinned ? 'active' : ''}" title="置顶（瘦身时保留）"><i class="fa-solid fa-star"></i></button>
+            <input type="text" class="horae-text-input horae-quote-speaker" value="${escapeHtml(e.speaker || '')}" placeholder="说话人">
+            <input type="text" class="horae-text-input horae-quote-text" value="${escapeHtml(e.text || '')}" placeholder="台词原文">
+            <input type="text" class="horae-text-input horae-quote-note" value="${escapeHtml(e.note || '')}" placeholder="场合">
+            <label class="horae-canon-enabled"><input type="checkbox" class="horae-quote-enabled" ${e.enabled !== false ? 'checked' : ''}>启用</label>
+            <button class="horae-icon-btn horae-quote-del" title="删除"><i class="fa-solid fa-trash-can"></i></button>
+        </div>`).join('');
 }
 
 function renderCanonTab() {
@@ -10122,10 +10231,14 @@ function updateLiteModuleRulesPreview() {
     const lang = detectEffectiveAiLang(settings);
     const canonCount = (horaeManager.getCanonDiff().entries || []).filter(e => e.enabled !== false).length;
     const statCount = (horaeManager.getStatsState().defs || []).length;
+    const cogCount = (horaeManager.getCognition().entries || []).filter(e => e.enabled !== false).length;
+    const quoteCount = (horaeManager.getQuotes().entries || []).filter(e => e.enabled !== false).length;
 
     let text = '';
     if (settings.canonEnabled) text += getCanonRules(lang);
     if (settings.statsEnabled && statCount > 0) text += getStatsRules(lang);
+    if (settings.cognitionEnabled) text += getCognitionRules(lang);
+    if (settings.quotesEnabled) text += getQuotesRules(lang);
     el.value = text.trim() || '（当前没有模块附加规则）';
 
     const status = document.getElementById('horae-lite-module-status');
@@ -10133,9 +10246,10 @@ function updateLiteModuleRulesPreview() {
         const parts = [
             `同人：${settings.canonEnabled ? '已开启' : '已关闭'}，${canonCount} 条`,
             `数值：${settings.statsEnabled ? '已开启' : '已关闭'}，${statCount} 个键`,
+            `认知：${settings.cognitionEnabled ? '已开启' : '已关闭'}，${cogCount} 条`,
+            `台词：${settings.quotesEnabled ? '已开启' : '已关闭'}，${quoteCount} 句`,
         ];
-        if (settings.statsEnabled && statCount === 0) parts.push('（先添加数值键，规则才会注入）');
-        if (settings.canonEnabled) parts.push('（同人规则已随精简档一起注入）');
+        if (settings.statsEnabled && statCount === 0) parts.push('（先添加数值键，数值规则才会注入）');
         status.textContent = parts.join(' · ');
     }
 }
@@ -10155,6 +10269,7 @@ function syncLiteSettingsToUI() {
     $('#horae-lite-agenda-limit').val(num(li.agendaLimit, 12));
     $('#horae-lite-tl-important').val(num(li.timelineImportantLimit, 30));
     $('#horae-lite-tl-normal').val(num(li.timelineNormalLimit, 5));
+    $('#horae-lite-quote-limit').val(num(li.quoteLimit, 6));
     $('#horae-lite-skip-anti').prop('checked', li.skipAntiParaphrase !== false);
 
     $('#horae-lite-cleanup-enabled').prop('checked', lc.enabled !== false);
@@ -10192,6 +10307,37 @@ function initLitePanels() {
             await getContext().saveChat?.();
             showToast('数值面板已开启（AI 只能更新你定义的键）', 'info');
         }
+    });
+    $('#horae-setting-cognition-enabled').prop('checked', !!settings.cognitionEnabled).on('change', async function () {
+        settings.cognitionEnabled = this.checked;
+        saveSettings();
+        updateLiteTabVisibility();
+        renderCognitionTab();
+        updateTokenCounter();
+        if (settings.cognitionEnabled) {
+            await getContext().saveChat?.();
+            showToast('认知边界已开启（AI 会记录谁不知道什么）', 'info');
+        }
+    });
+    $('#horae-setting-quotes-enabled').prop('checked', !!settings.quotesEnabled).on('change', async function () {
+        settings.quotesEnabled = this.checked;
+        saveSettings();
+        updateLiteTabVisibility();
+        renderQuotesTab();
+        updateTokenCounter();
+        if (settings.quotesEnabled) {
+            await getContext().saveChat?.();
+            showToast('关键台词已开启（宁缺毋滥，可置顶）', 'info');
+        }
+    });
+    $('#horae-lite-quote-limit').on('change', function () {
+        settings.liteInject = settings.liteInject || {};
+        const raw = parseInt(this.value, 10);
+        const n = Math.min(200, Math.max(0, Number.isFinite(raw) ? raw : 6));
+        settings.liteInject.quoteLimit = n;
+        this.value = n;
+        saveSettings();
+        updateTokenCounter();
     });
     // ── 注入预算 / 分段条数上限 / 清理开关 ──
     const liteCfg = () => {
@@ -10428,9 +10574,178 @@ function initLitePanels() {
             _saveChatSoon();
         });
 
+    // ── 认知页 ──
+    $('#horae-cognition-add').on('click', () => {
+        const fact = String($('#horae-cognition-fact').val() || '').trim();
+        const unknown = String($('#horae-cognition-unknown').val() || '')
+            .split(/[,，、;；\s]+/).map(s => s.trim()).filter(Boolean);
+        if (!fact) return showToast('请先填写事实', 'warning');
+        if (unknown.length === 0) return showToast('请填写「不知道的人」，例如 char 或 user', 'warning');
+        const box = _ensureCognitionBox();
+        if (!box) return showToast('当前没有打开的聊天', 'warning');
+        box.entries.push({
+            id: `cg_${Date.now()}`,
+            fact,
+            unknown,
+            turn: null,
+            createdAt: Date.now(),
+            enabled: true,
+        });
+        $('#horae-cognition-fact, #horae-cognition-unknown').val('');
+        renderCognitionTab();
+        _saveChatSoon();
+    });
+    $('#horae-cognition-list')
+        .on('input', '.horae-cog-fact, .horae-cog-unknown', function () {
+            const row = $(this).closest('.horae-cognition-row');
+            const entry = horaeManager.getCognition().entries[Number(row.data('index'))];
+            if (!entry) return;
+            if ($(this).hasClass('horae-cog-fact')) entry.fact = this.value;
+            else entry.unknown = String(this.value).split(/[,，、;；\s]+/).map(s => s.trim()).filter(Boolean);
+            _saveChatSoon();
+        })
+        .on('change', '.horae-cog-enabled', function () {
+            const row = $(this).closest('.horae-cognition-row');
+            const entry = horaeManager.getCognition().entries[Number(row.data('index'))];
+            if (!entry) return;
+            entry.enabled = this.checked;
+            _saveChatSoon();
+        })
+        .on('click', '.horae-cog-del', function () {
+            const row = $(this).closest('.horae-cognition-row');
+            const box = horaeManager.getCognition();
+            box.entries.splice(Number(row.data('index')), 1);
+            renderCognitionTab();
+            _saveChatSoon();
+        });
+    $('#horae-cognition-export').on('click', () => {
+        _downloadJson({ entries: horaeManager.getCognition().entries || [] }, 'horae-cognition.json');
+    });
+    $('#horae-cognition-import').on('click', () => document.getElementById('horae-cognition-import-file')?.click());
+    $('#horae-cognition-import-file').on('change', async function () {
+        const file = this.files?.[0];
+        this.value = '';
+        if (!file) return;
+        try {
+            const data = JSON.parse(await file.text());
+            const box = _ensureCognitionBox();
+            if (!box) return showToast('当前没有打开的聊天', 'warning');
+            const incoming = Array.isArray(data) ? data : (Array.isArray(data?.entries) ? data.entries : []);
+            box.entries = incoming.map(e => ({
+                id: `cg_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+                fact: String(e.fact || '').trim(),
+                unknown: (Array.isArray(e.unknown) ? e.unknown : String(e.unknown || '').split(/[,，、;；\s]+/))
+                    .map(s => String(s).trim()).filter(Boolean),
+                turn: null,
+                createdAt: Date.now(),
+                enabled: e.enabled !== false,
+            })).filter(e => e.fact && e.unknown.length > 0);
+            renderCognitionTab();
+            await getContext().saveChat?.();
+            showToast(`已导入 ${box.entries.length} 条认知边界`, 'success');
+        } catch (err) {
+            showToast('导入失败：不是有效的 JSON', 'error');
+        }
+    });
+
+    // ── 台词页 ──
+    const _quoteNorm = (s) => String(s || '').replace(/[\s，。、,.!！?？「」『』"'（）()：:；;…—\-－]/g, '');
+    const _findQuoteById = (id) => (horaeManager.getQuotes().entries || []).find(e => e.id === id);
+    $('#horae-quote-add').on('click', () => {
+        const speaker = String($('#horae-quote-speaker').val() || '').trim();
+        const text = String($('#horae-quote-text').val() || '').trim();
+        const note = String($('#horae-quote-note').val() || '').trim();
+        if (!text) return showToast('请先填写台词原文', 'warning');
+        const box = _ensureQuotesBox();
+        if (!box) return showToast('当前没有打开的聊天', 'warning');
+        if (box.entries.some(e => _quoteNorm(e.text) === _quoteNorm(text))) {
+            return showToast('这句台词已经在记录里了', 'warning');
+        }
+        box.entries.push({
+            id: `q_${Date.now()}`,
+            speaker,
+            text,
+            note,
+            turn: null,
+            createdAt: Date.now(),
+            enabled: true,
+            pinned: false,
+        });
+        $('#horae-quote-speaker, #horae-quote-text, #horae-quote-note').val('');
+        renderQuotesTab();
+        _saveChatSoon();
+    });
+    $('#horae-quotes-list')
+        .on('input', '.horae-quote-speaker, .horae-quote-text, .horae-quote-note', function () {
+            const entry = _findQuoteById($(this).closest('.horae-quote-row').data('id'));
+            if (!entry) return;
+            if ($(this).hasClass('horae-quote-speaker')) entry.speaker = this.value;
+            else if ($(this).hasClass('horae-quote-text')) entry.text = this.value;
+            else entry.note = this.value;
+            _saveChatSoon();
+        })
+        .on('change', '.horae-quote-enabled', function () {
+            const entry = _findQuoteById($(this).closest('.horae-quote-row').data('id'));
+            if (!entry) return;
+            entry.enabled = this.checked;
+            _saveChatSoon();
+        })
+        .on('click', '.horae-quote-pin', function () {
+            const entry = _findQuoteById($(this).closest('.horae-quote-row').data('id'));
+            if (!entry) return;
+            entry.pinned = !entry.pinned;
+            renderQuotesTab();
+            _saveChatSoon();
+        })
+        .on('click', '.horae-quote-del', function () {
+            const id = $(this).closest('.horae-quote-row').data('id');
+            const box = horaeManager.getQuotes();
+            box.entries = (box.entries || []).filter(e => e.id !== id);
+            renderQuotesTab();
+            _saveChatSoon();
+        });
+    $('#horae-quotes-export').on('click', () => {
+        _downloadJson({ entries: horaeManager.getQuotes().entries || [] }, 'horae-quotes.json');
+    });
+    $('#horae-quotes-import').on('click', () => document.getElementById('horae-quotes-import-file')?.click());
+    $('#horae-quotes-import-file').on('change', async function () {
+        const file = this.files?.[0];
+        this.value = '';
+        if (!file) return;
+        try {
+            const data = JSON.parse(await file.text());
+            const box = _ensureQuotesBox();
+            if (!box) return showToast('当前没有打开的聊天', 'warning');
+            const incoming = Array.isArray(data) ? data : (Array.isArray(data?.entries) ? data.entries : []);
+            const seen = new Set();
+            box.entries = incoming.map(e => ({
+                id: `q_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+                speaker: String(e.speaker || '').trim(),
+                text: String(e.text || '').trim(),
+                note: String(e.note || '').trim(),
+                turn: null,
+                createdAt: Date.now(),
+                enabled: e.enabled !== false,
+                pinned: !!e.pinned,
+            })).filter(e => {
+                const k = _quoteNorm(e.text);
+                if (!k || seen.has(k)) return false;
+                seen.add(k);
+                return true;
+            });
+            renderQuotesTab();
+            await getContext().saveChat?.();
+            showToast(`已导入 ${box.entries.length} 条台词`, 'success');
+        } catch (err) {
+            showToast('导入失败：不是有效的 JSON', 'error');
+        }
+    });
+
     updateLiteTabVisibility();
     renderCanonTab();
     renderStatsTab();
+    renderCognitionTab();
+    renderQuotesTab();
 
     $('#horae-btn-slim').on('click', () => {
         runOneClickSlim().catch(err => {
@@ -10453,6 +10768,8 @@ function refreshAllDisplays() {
     refreshHoraePorts();
     renderCanonTab();
     renderStatsTab();
+    renderCognitionTab();
+    renderQuotesTab();
     updateLiteTabVisibility();
     updateLiteModuleRulesPreview();
 }
@@ -10462,7 +10779,7 @@ const _GLOBAL_META_KEYS = [
     'autoSummaries', '_deletedNpcs', '_deletedAgendaTexts',
     'locationMemory', 'relationships', 'rpg',
     '_rpgConfigs', '_pendingScanReview', '_userAddedNpcs',
-    '_purgedItems', '_purgeLog', 'canonDiff', 'stats',
+    '_purgedItems', '_purgeLog', 'canonDiff', 'stats', 'cognition', 'quotes',
 ];
 
 function _saveGlobalMeta(meta) {
@@ -16442,6 +16759,8 @@ function syncSettingsToUI() {
     // Lite 模块开关
     $('#horae-setting-canon-enabled').prop('checked', !!settings.canonEnabled);
     $('#horae-setting-stats-enabled').prop('checked', !!settings.statsEnabled);
+    $('#horae-setting-cognition-enabled').prop('checked', settings.cognitionEnabled !== false);
+    $('#horae-setting-quotes-enabled').prop('checked', settings.quotesEnabled !== false);
     updateLiteTabVisibility();
     syncLiteSettingsToUI();
 

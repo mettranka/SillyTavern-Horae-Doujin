@@ -43,6 +43,14 @@
                 <i class="fa-solid fa-chart-simple"></i>
                 <span data-i18n="tabs.stats">数值</span>
             </button>
+            <button class="horae-tab" data-tab="cognition" id="horae-tab-btn-cognition" style="display:none;">
+                <i class="fa-solid fa-brain"></i>
+                <span data-i18n="tabs.cognition">认知</span>
+            </button>
+            <button class="horae-tab" data-tab="quotes" id="horae-tab-btn-quotes" style="display:none;">
+                <i class="fa-solid fa-quote-left"></i>
+                <span data-i18n="tabs.quotes">台词</span>
+            </button>
             <button class="horae-tab" data-tab="settings">
                 <i class="fa-solid fa-gear"></i>
                 <span data-i18n="tabs.settings">设置</span>
@@ -374,6 +382,46 @@
                 <div id="horae-stats-log"></div>
             </div>
 
+            <!-- 认知边界页 -->
+            <div id="horae-tab-cognition" class="horae-tab-content">
+                <div class="horae-section-header">
+                    <i class="fa-solid fa-brain"></i>
+                    认知边界
+                </div>
+                <div class="horae-hint">记录「上帝视角已经写出、但某个角色并不知道」的事。注入时会提醒 AI 这些角色不许表现出知情，用来防止上帝视角泄露。</div>
+                <div class="horae-cognition-toolbar">
+                    <input type="text" id="horae-cognition-fact" class="horae-text-input" placeholder="事实，例如：密道在书房">
+                    <input type="text" id="horae-cognition-unknown" class="horae-text-input" placeholder="不知道的人，如 char 或 user,小明">
+                    <button id="horae-cognition-add" class="horae-small-btn">添加</button>
+                    <button id="horae-cognition-export" class="horae-small-btn">导出</button>
+                    <button id="horae-cognition-import" class="horae-small-btn">导入</button>
+                    <input type="file" id="horae-cognition-import-file" accept=".json" style="display:none;">
+                </div>
+                <div id="horae-cognition-list"></div>
+                <div class="horae-setting-sub-hint" style="margin-top:8px;">
+                    「不知道的人」可写 <b>user</b>、<b>char</b> 或具体角色名，逗号分隔；名单清空即表示这件事已经公开。
+                </div>
+            </div>
+
+            <!-- 关键台词页 -->
+            <div id="horae-tab-quotes" class="horae-tab-content">
+                <div class="horae-section-header">
+                    <i class="fa-solid fa-quote-left"></i>
+                    关键台词
+                </div>
+                <div class="horae-hint">只留真正出彩的台词，宁缺毋滥。AI 每个回合最多记一句；置顶的台词不会被瘦身清掉。</div>
+                <div class="horae-quotes-toolbar">
+                    <input type="text" id="horae-quote-speaker" class="horae-text-input" placeholder="说话人">
+                    <input type="text" id="horae-quote-text" class="horae-text-input" placeholder="台词原文">
+                    <input type="text" id="horae-quote-note" class="horae-text-input" placeholder="场合（可选）">
+                    <button id="horae-quote-add" class="horae-small-btn">添加</button>
+                    <button id="horae-quotes-export" class="horae-small-btn">导出</button>
+                    <button id="horae-quotes-import" class="horae-small-btn">导入</button>
+                    <input type="file" id="horae-quotes-import-file" accept=".json" style="display:none;">
+                </div>
+                <div id="horae-quotes-list"></div>
+            </div>
+
             <!-- 设置页 -->
             <div id="horae-tab-settings" class="horae-tab-content">
                 <div class="horae-settings-section" style="margin-bottom:12px;">
@@ -394,6 +442,20 @@
                             数值面板
                         </label>
                         <span class="horae-setting-sub-hint">只记录纯数值（积分/能量/声望/金钱），不含好感度；AI 只能更新你定义的键。</span>
+                    </div>
+                    <div class="horae-setting-item">
+                        <label>
+                            <input type="checkbox" id="horae-setting-cognition-enabled">
+                            认知边界
+                        </label>
+                        <span class="horae-setting-sub-hint">记录「上帝视角写了、但某角色并不知道」的事，注入时维持视角隔离，防止角色知道自己不该知道的事。</span>
+                    </div>
+                    <div class="horae-setting-item">
+                        <label>
+                            <input type="checkbox" id="horae-setting-quotes-enabled">
+                            关键台词
+                        </label>
+                        <span class="horae-setting-sub-hint">记录真正出彩的台词（宁缺毋滥，每回合最多一句），可置顶、可被瘦身清理。</span>
                     </div>
                     <div class="horae-setting-item">
                         <label>注入预算（不含摘要）</label>
@@ -424,6 +486,8 @@
                             <input type="number" id="horae-lite-tl-important" class="horae-num-input" min="0" max="1000" step="5">
                             <span>一般事件</span>
                             <input type="number" id="horae-lite-tl-normal" class="horae-num-input" min="0" max="200" step="1">
+                            <span>台词</span>
+                            <input type="number" id="horae-lite-quote-limit" class="horae-num-input" min="0" max="200" step="1">
                         </div>
                         <span class="horae-setting-sub-hint">单次注入里每段最多保留多少条（0 = 一条不留，只保留段落标题）</span>
                     </div>

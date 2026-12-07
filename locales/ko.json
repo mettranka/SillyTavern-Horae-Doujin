@@ -14,6 +14,10 @@
         "items": "아이템",
         "locations": "장면",
         "rpg": "RPG",
+        "canon": "원작",
+        "stats": "수치",
+        "cognition": "인지",
+        "quotes": "명대사",
         "settings": "설정"
     },
     "status": {

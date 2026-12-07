@@ -16,6 +16,10 @@
         "items": "アイテム",
         "locations": "シーン",
         "rpg": "RPG",
+        "canon": "原作",
+        "stats": "数値",
+        "cognition": "認識",
+        "quotes": "名台詞",
         "settings": "設定"
     },
     "status": {

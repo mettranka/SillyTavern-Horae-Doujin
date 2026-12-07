@@ -1,4 +1,4 @@
-﻿# Horae Lite 改造方案（进行中）
+# Horae Lite 改造方案（进行中）
 
 > 目标：**注入更轻、模块更少、记忆不变**，并补上「同人差分」与「数值面板」。
 > 硬约束：**旧聊天记录 100% 兼容**——只新增可选字段，不改写、不迁移、不删除既有数据。
@@ -29,9 +29,11 @@
 | P1.5 | 精简规则档（5,059 字 → 1,296 字，中文界面），`rulesProfile:'custom'` 可一键切回 | ✅ |
 | P2 | 物品垃圾过滤 + 陈旧物品清理（`_purgedItems` 黑名单，剧情再提及会自动恢复） | ✅ |
 | P3 | 解析容错 ✅ / RPG 界面与入口移除 ✅ / RPG 代码清理与渲染优化 ⬜ | 🚧 |
-| P3.5 | Lite 设置界面（阈值/规则档/清理开关可视化） | ⬜ |
+| P3.5 | Lite 设置界面（阈值/规则档/清理开关可视化） | ✅ |
 | P4 | 同人差分模块（`<horae>` 内 `canon:` 字段 + 「同人」页） | ✅ |
 | P5 | 数值面板（`<horae>` 内 `stat:` 字段 + 「数值」页，不含好感度） | ✅ |
+| P7 | 认知边界（`<horae>` 内 `know:`/`know-` + 「认知」页，防上帝视角） | ✅ |
+| P8 | 关键台词（`<horae>` 内 `quote:`/`quote-` + 「台词」页，宁缺毋滥、可瘦身） | ✅ |
 | P6 | 全量回归 + 实测对比 | ⬜ |
 
 ## 3. 实测结果（217 个旧存档，0 失败）
@@ -74,6 +76,48 @@
   junkWords: '',         // 追加自定义垃圾关键词，逗号分隔
 }
 ```
+
+### 认知边界（P7）
+
+```js
+settings.cognitionEnabled = true;
+chat[0].horae_meta.cognition = {
+  entries: [{ id, fact: '密道在书房', unknown: ['char', 'user'], turn, createdAt, enabled }],
+};
+```
+
+AI 语法（`<horae>` 内）：
+
+```
+know:事实=不知道的人      // 逗号分隔，可为 user / char / 角色名
+know-:关键词              // 秘密公开或失效
+```
+
+- 同一事实用相同措辞重写即覆盖名单；名单清空 = 已公开（条目移除）。
+- 注入只保留与「在场角色 / user / char」相关的条目，最多 10 条，整段受保护不被预算裁掉。
+- 目的：让 AI 记住谁不知道什么，不借旁白或对白替角色揭开信息。
+
+### 关键台词（P8）
+
+```js
+settings.quotesEnabled = true;
+settings.liteInject.quoteLimit = 6;   // 单次注入最多几句
+chat[0].horae_meta.quotes = {
+  entries: [{ id, speaker, text, note, turn, createdAt, enabled, pinned }],
+};
+```
+
+AI 语法（`<horae>` 内）：
+
+```
+quote:说话人|台词原文
+quote:说话人|台词原文|场合     // 第三段可选
+quote-:关键词                  // 不再保留
+```
+
+- 宁缺毋滥：规则里要求「每回合最多 1 行，多数回合不写」，逐字引用不改写。
+- 注入按时间正序，置顶的带 `★`；`quoteLimit` 与字符预算会裁掉老的非置顶台词，`floors.quotes = 2` 保证不会全灭。
+- 一键瘦身：置顶全留，其余按时间保留最新 120 句，并去重去空。
 
 清理只写 `chat[0]._purgedItems`（黑名单）和 `_purgeLog`（最多 200 条），不改任何 `message.horae_meta`；
 若 AI 之后重新记录被清理的物品，会自动移出黑名单（`_restorePurgedItemsByMeta`）。

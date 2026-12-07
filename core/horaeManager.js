@@ -7,7 +7,7 @@ import { parseStoryDate, calculateRelativeTime, calculateDetailedRelativeTime, g
 import { detectEffectiveAiLangIsZh, detectEffectiveAiLang } from './i18n.js';
 import { getPromptDefaultSync } from './promptDefaults.js';
 import { applyInjectBudget, resolveLiteOptions } from './injectBudget.js';
-import { getLiteSystemPrompt, getCanonRules, getStatsRules } from './liteSystemPrompt.js';
+import { getLiteSystemPrompt, getCanonRules, getStatsRules, getCognitionRules, getQuotesRules } from './liteSystemPrompt.js';
 
 /**
  * @typedef {Object} HoraeTimestamp
@@ -133,12 +133,31 @@ export function isJunkItem(name, info, extraWords = []) {
     return words.some(w => w && base.includes(String(w).toLowerCase()));
 }
 
+/**
+ * 拆分「不知道的人」名单（认知边界）：逗号/顿号/分号/斜杠/竖线/空白分隔，去重保序。
+ * 角色名本身极少含这些符号，拆错也只影响一条记录的展示。
+ */
+function splitNameList(str) {
+    const seen = new Set();
+    const out = [];
+    for (const part of String(str || '').split(/[,，、;；/／|｜\s]+/)) {
+        const name = part.trim();
+        if (!name) continue;
+        const key = name.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push(name);
+    }
+    return out;
+}
+
 /** Horae 管理器 */
 class HoraeManager {
     constructor() {
         this.context = null;
         this.settings = null;
     }
+
 
     /** 初始化管理器 */
     init(context, settings) {
@@ -775,6 +794,7 @@ class HoraeManager {
             agenda: ['待办', 'agenda'],
             important: ['事件', 'events'],
             normal: ['事件', 'events'],
+            quote: ['台词', 'quotes'],
         };
         const [z, e] = labels[kind] || ['', ''];
         return zh ? `…（${z} +${n}，面板可查）` : `…(+${n} ${e} more, see panel)`;
@@ -939,6 +959,44 @@ class HoraeManager {
                     for (const e of picked) {
                         lines.push(`· ${e.category}: ${L('原作','canon','原作','원작','канон')}=${e.canon} → ${L('本作','here','本作','본작','здесь')}=${e.here}`);
                     }
+                }
+            }
+        }
+
+        // 认知边界（启用时；只输出与在场角色 / user / char 相关的条目）
+        if (this.settings?.cognitionEnabled) {
+            const cog = this.getCognition();
+            const present = new Set((state.scene.characters_present || []).filter(Boolean));
+            const userName = this.context?.name1 || '';
+            const charName = this.context?.name2 || '';
+            const all = cog.entries.filter(e => {
+                if (e.enabled === false) return false;
+                return (e.unknown || []).some(n => /^(user|char)$/i.test(n)
+                    || (!!userName && n === userName) || (!!charName && n === charName) || present.has(n));
+            });
+            if (all.length > 0) {
+                const picked = all.slice(0, 10);
+                lines.push(`\n[${L('认知边界','Cognition Boundary','認知の境界','인지 경계','Граница знания')}]`);
+                for (const e of picked) {
+                    lines.push(`· 「${e.fact}」— ${e.unknown.join('、')} ${L('不知情','unaware','不知情','미인지','не знает')}`);
+                }
+                if (all.length > picked.length) lines.push(`· …(+${all.length - picked.length})`);
+            }
+        }
+
+        // 关键台词（启用时；按时间正序输出，置顶的带 ★，条数交给注入预算裁剪）
+        if (this.settings?.quotesEnabled) {
+            const box = this.getQuotes();
+            const active = box.entries.filter(e => e.enabled !== false);
+            if (active.length > 0) {
+                const picked = [...active]
+                    .sort((a, b) => (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0))
+                    .slice(-40);
+                lines.push(`\n[${L('关键台词','Key Quotes','名台詞','명대사','Цитаты')}]`);
+                for (const q of picked) {
+                    const who = q.speaker ? `${q.speaker}：` : '';
+                    const note = q.note ? `（${q.note}）` : '';
+                    lines.push(`· ${q.pinned ? '★' : ''}${who}「${q.text}」${note}`);
                 }
             }
         }
@@ -1549,7 +1607,7 @@ class HoraeManager {
         const s = String(value || '').trim();
         if (!s) return true;
         if (/（必填）|\(required\)|必填/i.test(s)) return true;
-        if (/^(键名|数值|原作设定|本作现状|分类\|)/.test(s)) return true;
+        if (/^(键名|数值|原作设定|本作现状|分类\||事实[=＝]|说话人[|｜]|台词原文|台词内容)/.test(s)) return true;
         return /^(日期|时间|日期\s*时间|地点|场景|氛围|角色名|角色|内容|物品名|事件|摘要|事件摘要|外观|外貌|性格|关系|持有者|精确位置|emoji|示例|数值|名\|)/i.test(s);
     }
 
@@ -1560,7 +1618,7 @@ class HoraeManager {
             const line = this._normalizeFieldLine(raw);
             const m = /^([a-zA-Z][a-zA-Z_\-!]*):(.*)$/.exec(line);
             if (!m) continue;
-            if (!/^(time|timestamp|location|atmosphere|scene_desc|characters|costume|item!*|item-|event|affection|npc|agenda-?|rel|mood|canon-?|stat)$/.test(m[1])) continue;
+            if (!/^(time|timestamp|location|atmosphere|scene_desc|characters|costume|item!*|item-|event|affection|npc|agenda-?|rel|mood|canon-?|stat|know-?|quote-?)$/.test(m[1])) continue;
             if (this._isPlaceholderValue(m[2])) continue;
             n++;
         }
@@ -1627,6 +1685,10 @@ class HoraeManager {
             canonEntries: [],
             canonDeleted: [],
             statChanges: [],
+            cognitionEntries: [],
+            cognitionDeleted: [],
+            quoteEntries: [],
+            quoteDeleted: [],
         };
         
         for (const line of lines) {
@@ -1638,7 +1700,7 @@ class HoraeManager {
             if (sepIdx > 0) {
                 const fieldName = trimmedLine.slice(0, sepIdx);
                 const fieldValue = trimmedLine.slice(sepIdx + 1);
-                if (/^(time|timestamp|location|atmosphere|scene_desc|characters|costume|item!*|item-|event|affection|npc|agenda-?|rel|mood|canon-?|stat)$/.test(fieldName)
+                if (/^(time|timestamp|location|atmosphere|scene_desc|characters|costume|item!*|item-|event|affection|npc|agenda-?|rel|mood|canon-?|stat|know-?|quote-?)$/.test(fieldName)
                     && this._isPlaceholderValue(fieldValue)) continue;
             }
             
@@ -1926,6 +1988,37 @@ class HoraeManager {
                     }
                 }
             }
+            // know:事实=不知道的人（认知边界；上帝视角已写出、但这些人不知情）
+            else if (trimmedLine.startsWith('know:')) {
+                const raw = trimmedLine.substring(5).trim();
+                const eqIdx = raw.indexOf('=');
+                if (eqIdx > 0) {
+                    const fact = raw.substring(0, eqIdx).trim();
+                    const unknown = splitNameList(raw.substring(eqIdx + 1));
+                    if (fact && unknown.length > 0) result.cognitionEntries.push({ fact, unknown });
+                }
+            }
+            // know-:关键词（该秘密已公开或失效）
+            else if (trimmedLine.startsWith('know-:')) {
+                const kw = trimmedLine.substring(6).trim();
+                if (kw) result.cognitionDeleted.push(kw);
+            }
+            // quote:说话人|台词 / quote:说话人|台词|场合
+            else if (trimmedLine.startsWith('quote:')) {
+                const raw = trimmedLine.substring(6).trim();
+                const parts = raw.split(/\s*[|｜]\s*/);
+                if (parts.length >= 2) {
+                    const speaker = parts[0].trim();
+                    const text = parts[1].trim();
+                    const note = parts.length > 2 ? parts.slice(2).join('|').trim() : '';
+                    if (text) result.quoteEntries.push({ speaker, text, note });
+                }
+            }
+            // quote-:关键词（不再保留这句台词）
+            else if (trimmedLine.startsWith('quote-:')) {
+                const kw = trimmedLine.substring(7).trim();
+                if (kw) result.quoteDeleted.push(kw);
+            }
         }
 
         // 解析自定义表格数据
@@ -1970,7 +2063,11 @@ class HoraeManager {
             + (result.relationships?.length || 0)
             + (result.canonEntries?.length || 0)
             + (result.canonDeleted?.length || 0)
-            + (result.statChanges?.length || 0);
+            + (result.statChanges?.length || 0)
+            + (result.cognitionEntries?.length || 0)
+            + (result.cognitionDeleted?.length || 0)
+            + (result.quoteEntries?.length || 0)
+            + (result.quoteDeleted?.length || 0);
 
         if (recognized === 0 && tableMatches.length === 0 && rpgMatches.length === 0) {
             return null;
@@ -2086,6 +2183,19 @@ class HoraeManager {
         }
         if (parsed.canonDeleted?.length > 0) {
             meta.canonDeleted = parsed.canonDeleted;
+        }
+        // 认知边界 / 关键台词：按楼层保存，便于追溯来源与重建
+        if (parsed.cognitionEntries?.length > 0) {
+            meta.cognitionEntries = parsed.cognitionEntries;
+        }
+        if (parsed.cognitionDeleted?.length > 0) {
+            meta.cognitionDeleted = parsed.cognitionDeleted;
+        }
+        if (parsed.quoteEntries?.length > 0) {
+            meta.quoteEntries = parsed.quoteEntries;
+        }
+        if (parsed.quoteDeleted?.length > 0) {
+            meta.quoteDeleted = parsed.quoteDeleted;
         }
         
         // tableUpdates 作为副属性传递
@@ -3070,6 +3180,157 @@ class HoraeManager {
         return removed;
     }
 
+    // ===== 认知边界（防上帝视角） =====
+
+    getCognition() {
+        const chat = this.getChat();
+        const cog = chat?.[0]?.horae_meta?.cognition;
+        if (!cog || typeof cog !== 'object') return { entries: [] };
+        if (!Array.isArray(cog.entries)) cog.entries = [];
+        return cog;
+    }
+
+    /** 找到同一条事实：先精确（忽略标点空白），再双向包含，容忍 AI 措辞多一两个字 */
+    _findCognitionEntry(entries, fact) {
+        const norm = (s) => String(s || '').replace(/[\s，。、,.!！?？「」『』"'（）()：:；;—\-]/g, '');
+        const target = norm(fact);
+        if (!target) return null;
+        let best = null;
+        for (const e of entries) {
+            const cur = norm(e.fact);
+            if (!cur) continue;
+            if (cur === target) return e;
+            if (target.length >= 4 && cur.length >= 4 && (target.includes(cur) || cur.includes(target))) {
+                if (!best || cur.length > norm(best.fact).length) best = e;
+            }
+        }
+        return best;
+    }
+
+    /**
+     * 合并「谁不知情」：同一事实再次出现即覆盖名单（名单为空表示都知道了 → 移除）。
+     * @returns {number} 实际写入的条目数
+     */
+    _mergeCognition(entries, messageIndex = null) {
+        const chat = this.getChat();
+        if (!chat?.length || !entries?.length) return 0;
+        const firstMsg = chat[0];
+        if (!firstMsg.horae_meta) firstMsg.horae_meta = createEmptyMeta();
+        const cog = firstMsg.horae_meta.cognition || (firstMsg.horae_meta.cognition = { entries: [] });
+        if (!Array.isArray(cog.entries)) cog.entries = [];
+
+        let applied = 0;
+        for (const e of entries) {
+            const fact = String(e.fact || '').trim();
+            const unknown = splitNameList(Array.isArray(e.unknown) ? e.unknown.join(',') : e.unknown);
+            if (!fact) continue;
+            const existing = this._findCognitionEntry(cog.entries, fact);
+            if (unknown.length === 0) {
+                // 名单清空 = 该秘密已公开/失效
+                if (existing) {
+                    cog.entries = cog.entries.filter(x => x !== existing);
+                    applied++;
+                }
+                continue;
+            }
+            if (existing) {
+                existing.unknown = unknown;
+                if (fact.length > String(existing.fact || '').length) existing.fact = fact;
+                existing.updatedAt = Date.now();
+                if (Number.isInteger(messageIndex)) existing.lastTurn = messageIndex;
+            } else {
+                cog.entries.push({
+                    id: `cg_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+                    fact,
+                    unknown,
+                    turn: Number.isInteger(messageIndex) ? messageIndex : null,
+                    createdAt: Date.now(),
+                    enabled: true,
+                });
+            }
+            applied++;
+        }
+        if (cog.entries.length > 200) cog.entries = cog.entries.slice(-200);
+        return applied;
+    }
+
+    _removeCognition(keywords) {
+        const chat = this.getChat();
+        const cog = chat?.[0]?.horae_meta?.cognition;
+        if (!cog?.entries?.length || !keywords?.length) return 0;
+        let removed = 0;
+        for (const kw of keywords) {
+            const k = String(kw).trim();
+            if (!k) continue;
+            const before = cog.entries.length;
+            cog.entries = cog.entries.filter(e => !String(e.fact || '').includes(k));
+            removed += before - cog.entries.length;
+        }
+        return removed;
+    }
+
+    // ===== 关键台词 =====
+
+    getQuotes() {
+        const chat = this.getChat();
+        const box = chat?.[0]?.horae_meta?.quotes;
+        if (!box || typeof box !== 'object') return { entries: [] };
+        if (!Array.isArray(box.entries)) box.entries = [];
+        return box;
+    }
+
+    /** 合并关键台词：按去掉标点空白后的原文去重 */
+    _mergeQuotes(entries, messageIndex = null) {
+        const chat = this.getChat();
+        if (!chat?.length || !entries?.length) return 0;
+        const firstMsg = chat[0];
+        if (!firstMsg.horae_meta) firstMsg.horae_meta = createEmptyMeta();
+        const box = firstMsg.horae_meta.quotes || (firstMsg.horae_meta.quotes = { entries: [] });
+        if (!Array.isArray(box.entries)) box.entries = [];
+
+        const norm = (s) => String(s || '').replace(/[\s，。、,.!！?？「」『』"'（）()：:；;…—\-－]/g, '');
+        let applied = 0;
+        for (const q of entries) {
+            const text = String(q.text || '').trim();
+            if (!text) continue;
+            const key = norm(text);
+            const dup = box.entries.find(x => norm(x.text) === key);
+            if (dup) {
+                if (q.note && !dup.note) dup.note = String(q.note).trim();
+                dup.updatedAt = Date.now();
+                continue;
+            }
+            box.entries.push({
+                id: `q_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+                speaker: String(q.speaker || '').trim(),
+                text,
+                note: String(q.note || '').trim(),
+                turn: Number.isInteger(messageIndex) ? messageIndex : null,
+                createdAt: Date.now(),
+                enabled: true,
+                pinned: false,
+            });
+            applied++;
+        }
+        if (box.entries.length > 500) box.entries = box.entries.slice(-500);
+        return applied;
+    }
+
+    _removeQuotes(keywords) {
+        const chat = this.getChat();
+        const box = chat?.[0]?.horae_meta?.quotes;
+        if (!box?.entries?.length || !keywords?.length) return 0;
+        let removed = 0;
+        for (const kw of keywords) {
+            const k = String(kw).trim();
+            if (!k) continue;
+            const before = box.entries.length;
+            box.entries = box.entries.filter(e => !`${e.text}${e.speaker}`.includes(k));
+            removed += before - box.entries.length;
+        }
+        return removed;
+    }
+
     getStatsState() {
         const chat = this.getChat();
         const stats = chat?.[0]?.horae_meta?.stats;
@@ -3554,6 +3815,18 @@ class HoraeManager {
             if (this.settings?.statsEnabled && parsed.statChanges?.length > 0) {
                 this._applyStatChanges(parsed.statChanges, messageIndex);
             }
+
+            // 认知边界：合并/失效到 chat[0].horae_meta.cognition
+            if (this.settings?.cognitionEnabled) {
+                if (parsed.cognitionEntries?.length > 0) this._mergeCognition(parsed.cognitionEntries, messageIndex);
+                if (parsed.cognitionDeleted?.length > 0) this._removeCognition(parsed.cognitionDeleted);
+            }
+
+            // 关键台词：合并/失效到 chat[0].horae_meta.quotes
+            if (this.settings?.quotesEnabled) {
+                if (parsed.quoteEntries?.length > 0) this._mergeQuotes(parsed.quoteEntries, messageIndex);
+                if (parsed.quoteDeleted?.length > 0) this._removeQuotes(parsed.quoteDeleted);
+            }
             
             this.setMessageMeta(messageIndex, newMeta);
 
@@ -4005,6 +4278,12 @@ class HoraeManager {
         const statDefs = this.getStatsState().defs || [];
         if (this.settings?.statsEnabled && statDefs.length > 0) {
             moduleRules += getStatsRules(lang);
+        }
+        if (this.settings?.cognitionEnabled) {
+            moduleRules += getCognitionRules(lang);
+        }
+        if (this.settings?.quotesEnabled) {
+            moduleRules += getQuotesRules(lang);
         }
 
         // Lite 规则档：默认使用精简版；rulesProfile = 'custom' 可切回用户自己的长提示词

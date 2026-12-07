@@ -8716,7 +8716,9 @@ body .horae-context-menu {
 }
 .horae-small-btn:hover { background: var(--horae-bg-hover); }
 .horae-canon-toolbar,
-.horae-stats-toolbar {
+.horae-stats-toolbar,
+.horae-cognition-toolbar,
+.horae-quotes-toolbar {
     display: flex;
     gap: 6px;
     flex-wrap: wrap;
@@ -8736,6 +8738,24 @@ body .horae-context-menu {
 .horae-canon-row .horae-canon-here { flex: 1 1 140px; }
 .horae-canon-arrow { opacity: 0.6; }
 .horae-canon-enabled { display: flex; align-items: center; gap: 3px; font-size: 11px; opacity: 0.85; }
+
+/* === 认知边界页 / 关键台词页 === */
+.horae-cognition-row,
+.horae-quote-row {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    padding: 6px 0;
+    border-bottom: 1px dashed var(--horae-border);
+    flex-wrap: wrap;
+}
+.horae-cognition-row .horae-cog-fact { flex: 1 1 220px; }
+.horae-cognition-row .horae-cog-unknown { flex: 0 0 150px; }
+.horae-quote-row .horae-quote-speaker { flex: 0 0 90px; }
+.horae-quote-row .horae-quote-text { flex: 1 1 220px; }
+.horae-quote-row .horae-quote-note { flex: 0 0 110px; }
+.horae-icon-btn.horae-quote-pin { opacity: 0.4; }
+.horae-icon-btn.horae-quote-pin.active { opacity: 1; color: var(--horae-accent); }
 .horae-stat-row {
     display: flex;
     gap: 6px;

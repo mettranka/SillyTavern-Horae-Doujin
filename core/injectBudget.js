@@ -18,9 +18,10 @@ export const LITE_DEFAULTS = Object.freeze({
     agendaLimit: 12,
     timelineImportantLimit: 30,
     timelineNormalLimit: 5,
+    quoteLimit: 6,           // 关键台词段条数上限
     recallMaxChars: 1200,    // 向量召回段上限
     // 全局裁剪时的保底条数，避免某一类被清空
-    floors: Object.freeze({ agenda: 3, npc: 5, items: 8, important: 5, normal: 0 }),
+    floors: Object.freeze({ agenda: 3, npc: 5, items: 8, important: 5, normal: 0, quotes: 2 }),
 });
 
 const SECTION_RES = {
@@ -28,6 +29,7 @@ const SECTION_RES = {
     npc: /已知NPC|Known NPCs|既知NPC|알려진\s*NPC|Известные\s+NPC/i,
     timeline: /剧情轨迹|Story Timeline|ストーリー軌跡|스토리\s*궤적|Сюжетная\s+линия/i,
     agenda: /待办事项|Agenda|予定事項|할\s*일\s*목록|Список\s+дел/i,
+    quotes: /关键台词|Key Quotes|名台詞|명대사|Цитаты/i,
 };
 
 const ITEM_LINE = /^#\d+\s/;
@@ -36,6 +38,7 @@ const AGENDA_LINE = /^·\s/;
 const TL_SUMMARY = /^📋/;
 const TL_IMPORTANT = /^[★●]/;
 const TL_NORMAL = /^○/;
+const QUOTE_LINE = /^·\s/;
 
 /** 截断任意注入文本到字符预算（按整行保留，尾部补提示） */
 export function capTextToBudget(text, maxChars, note) {
@@ -71,6 +74,7 @@ export function resolveLiteOptions(settings = {}) {
         agendaLimit: clamp(num(raw.agendaLimit, LITE_DEFAULTS.agendaLimit), 0, 200),
         timelineImportantLimit: clamp(num(raw.timelineImportantLimit, LITE_DEFAULTS.timelineImportantLimit), 0, 1000),
         timelineNormalLimit: clamp(num(raw.timelineNormalLimit, LITE_DEFAULTS.timelineNormalLimit), 0, 200),
+        quoteLimit: clamp(num(raw.quoteLimit, LITE_DEFAULTS.quoteLimit), 0, 200),
         recallMaxChars: clamp(num(raw.recallMaxChars, LITE_DEFAULTS.recallMaxChars), 0, 20000),
         floors: { ...LITE_DEFAULTS.floors, ...(raw.floors || {}) },
     };
@@ -96,6 +100,7 @@ function entryKind(section, line) {
     if (section === 'items') return ITEM_LINE.test(line) ? 'item' : 'other';
     if (section === 'npc') return NPC_LINE.test(line) ? 'npc' : 'other';
     if (section === 'agenda') return AGENDA_LINE.test(line) ? 'agenda' : 'other';
+    if (section === 'quotes') return QUOTE_LINE.test(line) ? 'quote' : 'other';
     if (section === 'timeline') {
         if (TL_SUMMARY.test(line)) return 'summary';
         if (TL_IMPORTANT.test(line)) return 'important';
@@ -142,7 +147,7 @@ export function applyInjectBudget(text, options = {}) {
     const capSection = (sectionName, limit, rankFn) => {
         const list = rows.filter(r => r.section === sectionName
             && !isProtected(r)
-            && ['item', 'npc', 'agenda', 'important', 'normal'].includes(r.kind));
+            && ['item', 'npc', 'agenda', 'important', 'normal', 'quote'].includes(r.kind));
         if (list.length <= limit) return;
         const sorted = [...list].sort(rankFn);
         const dropCount = list.length - limit;
@@ -185,6 +190,14 @@ export function applyInjectBudget(text, options = {}) {
     capTimelineKind('important', lite.timelineImportantLimit);
     capTimelineKind('normal', lite.timelineNormalLimit);
 
+    // 关键台词：置顶的（带 ★）最后丢，其余按时间从旧到新丢
+    capSection('quotes', lite.quoteLimit, (a, b) => {
+        const pinned = (r) => (r.line.includes('★') ? 1 : 0);
+        const p = pinned(a) - pinned(b);
+        if (p !== 0) return p;
+        return indexOf.get(a) - indexOf.get(b);
+    });
+
     // ── 2) 字符预算（只约束“可裁剪内容”，📋 摘要不计入也不裁剪） ──
     const sizeOf = () => rows.reduce((n, r) => (r.dropped ? n : n + r.line.length + 1), 0);
     let total = sizeOf();
@@ -194,7 +207,7 @@ export function applyInjectBudget(text, options = {}) {
     const targetTotal = lite.maxChars + summaryChars;
 
     if (total > targetTotal) {
-        const sacrificeOrder = { agenda: 0, npc: 1, items: 2, normal: 3, important: 4 };
+        const sacrificeOrder = { quotes: 0, agenda: 1, npc: 2, items: 3, normal: 4, important: 5 };
         const remainingFloors = { ...lite.floors };
         const keyOf = (r) => (r.section === 'timeline' ? r.kind : r.section);
         const droppable = rows

@@ -120,6 +120,41 @@ export function getCanonRules(aiLang) {
     return zh ? CANON_ZH : CANON_EN;
 }
 
+const COGNITION_ZH = `\n\n【认知边界】当旁白（上帝视角）写出了一个角色不可能知道的事，或剧情明确有人不知情时，写一行：
+know:事实=不知道的人
+· 不知道的人写 user、char 或角色名，逗号分隔，例如 know:密道在书房=char 或 know:父亲还活着=user,小明。
+· player 的角色用 user，当前对话角色用 char，不要写「全员」「所有人」。
+· 同一件事的知情范围变化时，用尽量相同的措辞重写整行（覆盖旧名单）；秘密公开或失效时写 know-:关键词。
+· 只有确实「有人不知情」时才写，一次回复最多 3 行；只是常规铺垫或双方都知道的事不要写。`;
+
+const COGNITION_EN = `\n\n[Cognition Boundary] When the god-view narration reveals something a character cannot know, or someone is explicitly left in the dark, write: know:fact=who_does_not_know.
+· Use user, char or character names, comma separated, e.g. know:the tunnel is behind the bookshelf=char
+· Use user for the player's character and char for the current speaking character; never write "everyone" or "all".
+· When the set of who knows changes, rewrite the whole line with the same wording (it overwrites the old list); when the secret goes public or becomes moot, write know-:keyword.
+· Only when someone is genuinely uninformed, at most 3 lines per reply; skip ordinary foreshadowing or facts both sides already know.`;
+
+const QUOTES_ZH = `\n\n【关键台词】只有真正出彩、值得反复回味的台词才记，宁缺毋滥（多数回合就不该出现这一行）：
+quote:说话人|台词原文
+· 一次回复最多 1 行；台词必须逐字引用原文，不改写、不概括，不超过 50 字。
+· 同一句只记一次；需要补充场合时可以写第三段：quote:说话人|台词|场合。
+· 台词不再需要保留时写 quote-:关键词。`;
+
+const QUOTES_EN = `\n\n[Key Quotes] Record only a genuinely memorable line — sparse by design (most replies should have none):
+quote:speaker|exact line
+· At most 1 line per reply; quote the original wording verbatim, never paraphrase or summarize, keep it under 50 words.
+· Never record the same line twice; an optional third field may note the occasion: quote:speaker|line|occasion.
+· To drop one, write quote-:keyword.`;
+
+export function getCognitionRules(aiLang) {
+    const zh = aiLang === 'zh-CN' || aiLang === 'zh-TW';
+    return zh ? COGNITION_ZH : COGNITION_EN;
+}
+
+export function getQuotesRules(aiLang) {
+    const zh = aiLang === 'zh-CN' || aiLang === 'zh-TW';
+    return zh ? QUOTES_ZH : QUOTES_EN;
+}
+
 export function getStatsRules(aiLang) {
     const zh = aiLang === 'zh-CN' || aiLang === 'zh-TW';
     return zh ? STATS_ZH : STATS_EN;
