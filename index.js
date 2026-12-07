@@ -3,7 +3,7 @@
  * 基于时间锚点的AI记忆增强系统
  * 
  * 作者: SenriYuki
- * 版本: 1.16.1（同人特化：Horae-Lite + 认知边界 + 关键台词）
+ * 版本: 1.16.2（同人特化：Horae-Lite + 认知边界 + 关键台词）
  */
 
 import { renderExtensionTemplateAsync, getContext, extension_settings } from '/scripts/extensions.js';
@@ -48,7 +48,7 @@ function resolveExtensionFolder() {
 const EXTENSION_FOLDER = resolveExtensionFolder();
 /** 曾经使用过的目录名，作为模板加载的兜底候选 */
 const EXTENSION_FOLDER_CANDIDATES = [EXTENSION_FOLDER, 'third-party/SillyTavern-Horae'];
-const VERSION = '1.16.1';
+const VERSION = '1.16.2';
 
 // settings 来源标记。仅用于区分「上次写入是否本版本自身」，外部来源（旧版本/其他分发版）会触发一次确认弹窗
 const ENGINE_TAG = 'horae-official';
@@ -969,6 +969,15 @@ function loadSettings() {
         }
     }
 
+    // Lite：四个模块开关默认开启，且必须是真正的布尔值
+    // （否则会出现「设置页复选框勾着、标签页却被隐藏」这种难查的状态不一致）
+    for (const key of ['canonEnabled', 'statsEnabled', 'cognitionEnabled', 'quotesEnabled']) {
+        if (typeof settings[key] !== 'boolean') {
+            settings[key] = true;
+            changed = true;
+        }
+    }
+
     if (!settings._autoFillPrevTimelineDefaultOffMigrated) {
         settings.autoFillPrevTimelineOnSend = false;
         settings._autoFillPrevTimelineDefaultOffMigrated = true;
@@ -984,8 +993,7 @@ function loadSettings() {
     // Lite：一次性打开同人/数值模块（此后可在设置页自由开关）
     if (!settings._liteModulesMigrated) {
         settings.canonEnabled = true;
-        settings.statsEnabled = true;
-        settings._liteModulesMigrated = true;
+        settings.statsEnabled = true;        settings._liteModulesMigrated = true;
         changed = true;
     }
     if (_normalizeAutoSummarySettingsInPlace(saved) || _normalizePromptSettingsInPlace() || _normalizeVectorRecallPresetsInPlace() || _normalizeRpgSettingsInPlace()) changed = true;
@@ -7538,6 +7546,16 @@ function _downloadJson(obj, filename) {
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 
+/**
+ * 只控制「标签按钮」的显隐。
+ *
+ * ⚠️ 千万不要对 `.horae-tab-content` 调用 jQuery 的 `.toggle(true)/.show()`：
+ * 内容页的隐藏来自 CSS 规则 `.horae-tab-content { display: none }`，
+ * 而 jQuery 遇到「被 CSS 隐藏」的元素会直接写入内联 `display: block`。
+ * 一旦写上内联样式，`.active` 类就再也压不住它——所有模块页会同时显示，
+ * 点任何标签看起来都是同一页（时间线等内容也会被挤到看不见的位置）。
+ * 内容页的切换一律交给 `initTabs()` 的 `.active` 类。
+ */
 function updateLiteTabVisibility() {
     const active = $('.horae-tab.active').data('tab');
     const states = {
@@ -7548,7 +7566,6 @@ function updateLiteTabVisibility() {
     };
     for (const [tab, on] of Object.entries(states)) {
         $(`#horae-tab-btn-${tab}`).toggle(on);
-        $(`#horae-tab-${tab}`).toggle(on);
     }
     if (active in states && !states[active]) {
         $('.horae-tab[data-tab="status"]').trigger('click');

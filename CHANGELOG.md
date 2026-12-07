@@ -4,6 +4,20 @@
 
 ---
 
+## v1.16.2（修复：标签页全部显示成同一页）
+
+- **修复标签切换失效**：`updateLiteTabVisibility()` 曾对四个模块页**内容容器**调用 jQuery `.toggle(true)`。
+  内容页的隐藏来自 CSS `.horae-tab-content { display: none }`，而 jQuery 遇到「被 CSS 隐藏」的元素会写入内联
+  `display: block` ——内联样式一旦写上，`.active` 类就再也压不住它。表现为点「同人 / 数值 / 认知 / 台词 / 设置」
+  看起来都是同一页，时间线与消息面板也被挤到看不见的位置。
+  现在只切换标签**按钮**，内容页一律交给 `.active` 类。
+- **四个模块开关归一化为布尔值**：避免出现「设置页复选框勾着、标签页却被隐藏」的状态不一致。
+- **新增静态守卫测试 `dev/test-ui-guards.mjs`**（7 条）：标签 `data-tab` 与内容容器 id 双向一致、禁止对内容容器
+  调用 `toggle/show/hide`、CSS 必须保留 `display:none` + `.active` 规则。
+  该守卫能拦下 v1.16.0 / v1.16.1 里那处调用（已验证）。
+
+---
+
 ## v1.16.1（修复：换仓库/改文件夹名后界面不出来）
 
 - **修复扩展目录名写死导致的整体失效**：`EXTENSION_FOLDER` 原本固定为 `third-party/SillyTavern-Horae`，
