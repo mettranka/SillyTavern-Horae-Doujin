@@ -3,7 +3,7 @@
  * 基于时间锚点的AI记忆增强系统
  * 
  * 作者: SenriYuki
- * 版本: 1.16.2（同人特化：Horae-Lite + 认知边界 + 关键台词）
+ * 版本: 1.16.3（同人特化：Horae-Lite + 认知边界 + 关键台词）
  */
 
 import { renderExtensionTemplateAsync, getContext, extension_settings } from '/scripts/extensions.js';
@@ -48,7 +48,7 @@ function resolveExtensionFolder() {
 const EXTENSION_FOLDER = resolveExtensionFolder();
 /** 曾经使用过的目录名，作为模板加载的兜底候选 */
 const EXTENSION_FOLDER_CANDIDATES = [EXTENSION_FOLDER, 'third-party/SillyTavern-Horae'];
-const VERSION = '1.16.2';
+const VERSION = '1.16.3';
 
 // settings 来源标记。仅用于区分「上次写入是否本版本自身」，外部来源（旧版本/其他分发版）会触发一次确认弹窗
 const ENGINE_TAG = 'horae-official';
@@ -10064,6 +10064,42 @@ function addMessagePanel(messageEl, messageIndex) {
 }
 
 /**
+ * 重建聊天里所有楼层的消息面板（气泡）。
+ *
+ * 为什么需要它：面板只在「消息渲染事件」和「首次打开聊天时的
+ * `.mes:not(.horae-processed)` 批量补全」里创建。一旦某楼层在解析前就被打上
+ * `horae-processed`（例如生成时 Horae 未运行、没有 `horae_meta`），它永远不会再补面板——
+ * 「扫描标签」重新解析出元数据后也一样，除非显式重建。此前扫描后只调了
+ * `refreshAllDisplays()`，所以现象就是「元数据补回来了，但气泡还是不出现」。
+ *
+ * @returns {number} 实际重建的面板数量
+ */
+function rebuildAllMessagePanels() {
+    const chat = horaeManager.getChat();
+    if (!chat?.length) return 0;
+    let rebuilt = 0;
+    document.querySelectorAll('.mes[mesid]').forEach(messageEl => {
+        const messageId = parseInt(messageEl.getAttribute('mesid'));
+        if (Number.isNaN(messageId)) return;
+        const msg = chat[messageId];
+        if (!msg) return;
+
+        // 先清掉旧面板，避免叠加或残留过期内容
+        messageEl.querySelectorAll('.horae-message-panel').forEach(p => p.remove());
+
+        if (msg.is_user || !msg.horae_meta || !settings.enabled) {
+            // 没有元数据的楼层保持干净，但仍打标记，避免渲染事件重复尝试
+            messageEl.classList.add('horae-processed');
+            return;
+        }
+        addMessagePanel(messageEl, messageId);
+        messageEl.classList.add('horae-processed');
+        rebuilt++;
+    });
+    return rebuilt;
+}
+
+/**
  * 构建已删除物品显示
  */
 function buildDeletedItemsDisplay(deletedItems) {
@@ -14664,6 +14700,10 @@ async function scanHistoryWithProgress() {
         showToast(t('toast.vectorScanDone', { processed: result.processed, skipped: result.skipped }), 'success');
         refreshAllDisplays();
         renderCustomTablesList();
+        // 重新解析可能给「原本没有元数据」的楼层补上了 horae_meta，
+        // 这里必须重建面板，否则气泡永远不会回来（之前就漏了这一步）
+        const rebuilt = rebuildAllMessagePanels();
+        if (rebuilt > 0) console.log(`[Horae] 扫描后重建消息面板: ${rebuilt} 个`);
     } catch (error) {
         console.error('[Horae] 扫描失败:', error);
         showToast(t('toast.scanFailed', { error: error.message }), 'error');
@@ -17169,6 +17209,8 @@ function showScanReviewModal(scanResults, scanOptions) {
         showToast(t('toast.summariesSaved', { n: saved }), 'success');
         refreshAllDisplays();
         renderCustomTablesList();
+        // AI 扫描给原本没有元数据的楼层写了 horae_meta → 补上消息面板
+        rebuildAllMessagePanels();
     });
 
     // 取消（丢弃所有本次扫描写入的数据）
@@ -17200,6 +17242,8 @@ function showScanReviewModal(scanResults, scanOptions) {
         showToast(t('toast.aiSummaryUndone', { n: rollbackSet.size }), 'info');
         refreshAllDisplays();
         renderCustomTablesList();
+        // 回滚可能清空了某些楼层的元数据 → 同步移除它们的气泡
+        rebuildAllMessagePanels();
     };
     modal.querySelector('#horae-review-cancel').addEventListener('click', closeModal);
     modal.addEventListener('click', e => { if (e.target === modal) closeModal(); });

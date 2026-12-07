@@ -4,6 +4,24 @@
 
 ---
 
+## v1.16.3（修复：扫描后消息气泡不回来）
+
+- **修复「扫描标签 / AI 扫描后消息气泡仍然不出现」**：消息面板（气泡）只在①消息渲染事件、
+  ②首次打开聊天时的 `.mes:not(.horae-processed)` 批量补全 里创建。楼层一旦被打上
+  `horae-processed` 却没有 `horae_meta`（例如生成时 Horae 未运行），就再也不会补面板——
+  而「扫描标签」重新解析出元数据后只调了 `refreshAllDisplays()`，没有重建面板。
+  新增 `rebuildAllMessagePanels()`，并接到三条路径上：
+  - 扫描标签（`scanHistoryWithProgress`）
+  - AI 扫描审阅确认（`showScanReviewModal` 保存）
+  - AI 扫描取消/回滚（同步移除已失效楼层的气泡）
+- 新增 2 条界面守卫测试：重建函数必须存在且接到所有会新增元数据的路径上；
+  `addMessagePanel` 必须仍然要求 `horae_meta`。
+
+> 说明：气泡只对有 `horae_meta` 的楼层生成。如果某楼层生成时 Horae 完全没运行，
+> 它的正文里就没有 `<horae>` 标签，扫描也补不出来——需要 swipe / 重新生成那一楼。
+
+---
+
 ## v1.16.2（修复：标签页全部显示成同一页）
 
 - **修复标签切换失效**：`updateLiteTabVisibility()` 曾对四个模块页**内容容器**调用 jQuery `.toggle(true)`。

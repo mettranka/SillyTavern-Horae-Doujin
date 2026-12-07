@@ -75,6 +75,22 @@ test('新模块的四个标签按钮在 HTML 中默认 style=display:none', () =
     return bad.length === 0;
 });
 
+test('消息面板重建函数存在，且接到所有会新增元数据的路径上', () => {
+    if (!/function rebuildAllMessagePanels\s*\(/.test(js)) {
+        console.log('      缺少 rebuildAllMessagePanels()');
+        return false;
+    }
+    // 扫描标签 / AI 扫描审阅 / 取消回滚 三条路径都必须重建面板，
+    // 否则「补回元数据但气泡不出现」的老问题会复发
+    const callSites = (js.match(/rebuildAllMessagePanels\(\)/g) || []).length;
+    if (callSites < 4) console.log(`      调用点只有 ${callSites} 处（定义 1 + 至少 3 处调用）`);
+    return callSites >= 4;
+});
+
+test('addMessagePanel 仍要求元数据（气泡只在有 horae_meta 时出现）', () => {
+    return /const meta = horaeManager\.getMessageMeta\(messageIndex\);\s*\n\s*if \(!meta\) return;/.test(js);
+});
+
 let pass = 0, fail = 0;
 for (const [name, fn] of cases) {
     try {
