@@ -268,6 +268,7 @@ const DEFAULT_SETTINGS = {
         agendaLimit: 12,
         timelineImportantLimit: 30,
         timelineNormalLimit: 5,
+        recallMaxChars: 1200,
         skipAntiParaphrase: true,
     },
     // Lite 可选模块（默认开启；无数据时零 token，可在设置页关闭）
@@ -972,6 +973,22 @@ function loadSettings() {
     }
 
     const saved = raw || {};
+
+    // Lite 子配置深合并：老存档可能只存了部分键，缺的用默认值补齐（只补不删）。
+    // 同时避免 { ...DEFAULT_SETTINGS } 浅拷贝导致改设置时连带改掉默认值。
+    for (const key of ['liteInject', 'liteCleanup']) {
+        const def = DEFAULT_SETTINGS[key];
+        if (!def || typeof def !== 'object') continue;
+        const cur = settings[key];
+        if (!cur || typeof cur !== 'object' || Array.isArray(cur)) {
+            settings[key] = { ...def };
+            changed = true;
+        } else {
+            const merged = { ...def, ...cur };
+            if (JSON.stringify(merged) !== JSON.stringify(cur)) changed = true;
+            settings[key] = merged;
+        }
+    }
 
     if (!settings._autoFillPrevTimelineDefaultOffMigrated) {
         settings.autoFillPrevTimelineOnSend = false;
@@ -10123,6 +10140,36 @@ function updateLiteModuleRulesPreview() {
     }
 }
 
+/** 把 liteInject / liteCleanup 的当前值写回设置界面（幂等：启动、导入配置、重置后都调用） */
+function syncLiteSettingsToUI() {
+    settings.liteInject = settings.liteInject || {};
+    settings.liteCleanup = settings.liteCleanup || {};
+    const li = settings.liteInject;
+    const lc = settings.liteCleanup;
+    const num = (v, fallback) => (Number.isFinite(Number(v)) ? Number(v) : fallback);
+
+    $('#horae-lite-max-chars').val(num(li.maxChars, 4200));
+    $('#horae-lite-recall-max').val(num(li.recallMaxChars, 1200));
+    $('#horae-lite-item-limit').val(num(li.itemLimit, 40));
+    $('#horae-lite-npc-limit').val(num(li.npcLimit, 15));
+    $('#horae-lite-agenda-limit').val(num(li.agendaLimit, 12));
+    $('#horae-lite-tl-important').val(num(li.timelineImportantLimit, 30));
+    $('#horae-lite-tl-normal').val(num(li.timelineNormalLimit, 5));
+    $('#horae-lite-skip-anti').prop('checked', li.skipAntiParaphrase !== false);
+
+    $('#horae-lite-cleanup-enabled').prop('checked', lc.enabled !== false);
+    $('#horae-lite-stale-turns').val(num(lc.staleTurns, 30));
+    $('#horae-lite-keep-important').prop('checked', lc.keepImportant !== false);
+    $('#horae-lite-junk-filter').prop('checked', lc.junkFilter !== false);
+    const junkEl = document.getElementById('horae-lite-junk-words');
+    if (junkEl && document.activeElement !== junkEl) junkEl.value = lc.junkWords || '';
+
+    // 关闭自动清理时子项置灰（值保留，不清空，重新打开即恢复）
+    const cleanupOn = lc.enabled !== false;
+    $('#horae-lite-stale-turns, #horae-lite-keep-important, #horae-lite-junk-filter, #horae-lite-junk-words')
+        .prop('disabled', !cleanupOn);
+}
+
 function initLitePanels() {
     // ── 设置开关 ──
     $('#horae-setting-canon-enabled').prop('checked', !!settings.canonEnabled).on('change', async function () {
@@ -10146,25 +10193,59 @@ function initLitePanels() {
             showToast('数值面板已开启（AI 只能更新你定义的键）', 'info');
         }
     });
-    if (settings.liteInject) {
-        $('#horae-lite-max-chars').val(settings.liteInject.maxChars ?? 4200);
-        $('#horae-lite-stale-turns').val(settings.liteCleanup?.staleTurns ?? 30);
-    }
-    $('#horae-lite-max-chars').on('change', function () {
-        const n = Math.max(600, parseInt(this.value, 10) || 4200);
+    // ── 注入预算 / 分段条数上限 / 清理开关 ──
+    const liteCfg = () => {
         settings.liteInject = settings.liteInject || {};
-        settings.liteInject.maxChars = n;
-        this.value = n;
+        settings.liteCleanup = settings.liteCleanup || {};
+        return settings.liteInject;
+    };
+    const bindLiteNum = (sel, min, max, apply) => {
+        $(sel).on('change', function () {
+            const cfg = liteCfg();
+            const raw = parseInt(this.value, 10);
+            const n = Math.min(max, Math.max(min, Number.isFinite(raw) ? raw : min));
+            apply(cfg, n);
+            this.value = n;
+            saveSettings();
+            updateTokenCounter();
+        });
+    };
+    bindLiteNum('#horae-lite-max-chars', 600, 20000, (c, n) => { c.maxChars = n; });
+    bindLiteNum('#horae-lite-recall-max', 200, 20000, (c, n) => { c.recallMaxChars = n; });
+    bindLiteNum('#horae-lite-item-limit', 0, 2000, (c, n) => { c.itemLimit = n; });
+    bindLiteNum('#horae-lite-npc-limit', 0, 500, (c, n) => { c.npcLimit = n; });
+    bindLiteNum('#horae-lite-agenda-limit', 0, 200, (c, n) => { c.agendaLimit = n; });
+    bindLiteNum('#horae-lite-tl-important', 0, 1000, (c, n) => { c.timelineImportantLimit = n; });
+    bindLiteNum('#horae-lite-tl-normal', 0, 200, (c, n) => { c.timelineNormalLimit = n; });
+    bindLiteNum('#horae-lite-stale-turns', 5, 500, (_c, n) => { settings.liteCleanup.staleTurns = n; });
+
+    $('#horae-lite-skip-anti').on('change', function () {
+        liteCfg().skipAntiParaphrase = this.checked;
         saveSettings();
         updateTokenCounter();
     });
-    $('#horae-lite-stale-turns').on('change', function () {
-        const n = Math.max(5, parseInt(this.value, 10) || 30);
-        settings.liteCleanup = settings.liteCleanup || {};
-        settings.liteCleanup.staleTurns = n;
-        this.value = n;
+    $('#horae-lite-cleanup-enabled').on('change', function () {
+        liteCfg();
+        settings.liteCleanup.enabled = this.checked;
+        saveSettings();
+        syncLiteSettingsToUI();
+    });
+    $('#horae-lite-keep-important').on('change', function () {
+        liteCfg();
+        settings.liteCleanup.keepImportant = this.checked;
         saveSettings();
     });
+    $('#horae-lite-junk-filter').on('change', function () {
+        liteCfg();
+        settings.liteCleanup.junkFilter = this.checked;
+        saveSettings();
+    });
+    $('#horae-lite-junk-words').on('input', function () {
+        liteCfg();
+        settings.liteCleanup.junkWords = this.value;
+        saveSettingsDebounced();
+    });
+    syncLiteSettingsToUI();
 
     // ── 规则档：精简规则可见 / 可改 ──
     const syncLiteRulesUI = () => {
@@ -16362,6 +16443,7 @@ function syncSettingsToUI() {
     $('#horae-setting-canon-enabled').prop('checked', !!settings.canonEnabled);
     $('#horae-setting-stats-enabled').prop('checked', !!settings.statsEnabled);
     updateLiteTabVisibility();
+    syncLiteSettingsToUI();
 
     // 反转述模式
     $('#horae-setting-anti-paraphrase').prop('checked', !!settings.antiParaphraseMode);

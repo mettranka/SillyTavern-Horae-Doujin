@@ -403,11 +403,69 @@
                         </div>
                     </div>
                     <div class="horae-setting-item">
+                        <label>向量召回段上限</label>
+                        <div class="horae-inline-row">
+                            <input type="number" id="horae-lite-recall-max" class="horae-num-input" min="200" max="20000" step="100">
+                            <span class="horae-setting-sub-hint">字符；相关记忆召回的注入长度。越小越省 token，越大越不容易漏掉旧情节</span>
+                        </div>
+                    </div>
+                    <div class="horae-setting-item">
+                        <label>各段条数上限</label>
+                        <div class="horae-inline-row">
+                            <span>物品</span>
+                            <input type="number" id="horae-lite-item-limit" class="horae-num-input" min="0" max="2000" step="5">
+                            <span>NPC</span>
+                            <input type="number" id="horae-lite-npc-limit" class="horae-num-input" min="0" max="500" step="5">
+                            <span>待办</span>
+                            <input type="number" id="horae-lite-agenda-limit" class="horae-num-input" min="0" max="200" step="1">
+                        </div>
+                        <div class="horae-inline-row">
+                            <span>重要事件</span>
+                            <input type="number" id="horae-lite-tl-important" class="horae-num-input" min="0" max="1000" step="5">
+                            <span>一般事件</span>
+                            <input type="number" id="horae-lite-tl-normal" class="horae-num-input" min="0" max="200" step="1">
+                        </div>
+                        <span class="horae-setting-sub-hint">单次注入里每段最多保留多少条（0 = 一条不留，只保留段落标题）</span>
+                    </div>
+                    <div class="horae-setting-item">
+                        <label>
+                            <input type="checkbox" id="horae-lite-skip-anti">
+                            跳过反转述重复段
+                        </label>
+                        <span class="horae-setting-sub-hint">反转述模式开启时，若本轮注入里已经有等价内容就不再重复注入，省下一整段 token</span>
+                    </div>
+                    <div class="horae-setting-item" style="border-top: 1px solid var(--horae-border); padding-top: 8px; margin-top: 4px;">
+                        <label>
+                            <input type="checkbox" id="horae-lite-cleanup-enabled">
+                            自动清理陈旧物品
+                        </label>
+                        <span class="horae-setting-sub-hint">关闭后不再自动清理；已进黑名单的物品仍然保持忽略，可在「数据管理」里重置</span>
+                    </div>
+                    <div class="horae-setting-item">
                         <label>物品清理阈值</label>
                         <div class="horae-inline-row">
                             <input type="number" id="horae-lite-stale-turns" class="horae-num-input" min="5" max="500" step="5">
                             <span class="horae-setting-sub-hint">回合；超过该回合数未变更且近期未提及的普通物品会被清理（重要物品保留）</span>
                         </div>
+                    </div>
+                    <div class="horae-setting-item">
+                        <label>
+                            <input type="checkbox" id="horae-lite-keep-important">
+                            保留重要物品
+                        </label>
+                        <span class="horae-setting-sub-hint">带「重要 / 关键 / ! / !!」标记或手动锁定的物品永不清理</span>
+                    </div>
+                    <div class="horae-setting-item">
+                        <label>
+                            <input type="checkbox" id="horae-lite-junk-filter">
+                            过滤随手物件
+                        </label>
+                        <span class="horae-setting-sub-hint">纸巾、灰尘、餐具这类没有描述、没有重要标记的随手物件在聚合阶段直接忽略，不进物品清单</span>
+                    </div>
+                    <div class="horae-setting-item">
+                        <label>自定义垃圾词</label>
+                        <input type="text" id="horae-lite-junk-words" class="horae-text-input" placeholder="逗号分隔，例如：瓶盖, 碎石, 旧报纸">
+                        <span class="horae-setting-sub-hint">追加到内置垃圾词表；只有在「无描述且无重要标记」时才会被忽略，不会误删道具</span>
                     </div>
                     <div class="horae-setting-item">
                         <label>规则档</label>
