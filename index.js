@@ -3,7 +3,7 @@
  * 基于时间锚点的AI记忆增强系统
  * 
  * 作者: SenriYuki
- * 版本: 1.16.0（同人特化：Horae-Lite + 认知边界 + 关键台词）
+ * 版本: 1.16.1（同人特化：Horae-Lite + 认知边界 + 关键台词）
  */
 
 import { renderExtensionTemplateAsync, getContext, extension_settings } from '/scripts/extensions.js';
@@ -22,9 +22,33 @@ import { initPromptDefaults, ensurePromptDefaults, ensurePresetPrompts, getPromp
 // 常量定义
 // ============================================
 const EXTENSION_NAME = 'horae';
-const EXTENSION_FOLDER = `third-party/SillyTavern-Horae`;
-const TEMPLATE_PATH = `${EXTENSION_FOLDER}/assets/templates`;
-const VERSION = '1.16.0';
+
+/**
+ * 运行时解析本扩展的安装目录。
+ *
+ * SillyTavern 把第三方扩展放在 `scripts/extensions/third-party/<文件夹名>`，
+ * 而 `<文件夹名>` 由安装来源决定：从 git 安装时等于**仓库名**。所以这个值不能写死——
+ * 分叉/改名/手动改文件夹都会让语言文件与 HTML 模板 404，表现为
+ * 扩展面板里出现 `plugin.name` 这类原始 key，并且抽屉界面与顶栏图标都出不来。
+ *
+ * 优先从本模块自身的 URL 反推（`index.js` 就位于扩展根目录），失败再退回默认目录名。
+ */
+function resolveExtensionFolder() {
+    const fallback = 'third-party/SillyTavern-Horae';
+    try {
+        if (typeof import.meta?.url === 'string') {
+            const pathname = decodeURIComponent(new URL(import.meta.url).pathname);
+            const m = pathname.match(/\/scripts\/extensions\/(third-party\/[^/]+)\//);
+            if (m && m[1]) return m[1];
+        }
+    } catch { /* 非标准环境：用默认值 */ }
+    return fallback;
+}
+
+const EXTENSION_FOLDER = resolveExtensionFolder();
+/** 曾经使用过的目录名，作为模板加载的兜底候选 */
+const EXTENSION_FOLDER_CANDIDATES = [EXTENSION_FOLDER, 'third-party/SillyTavern-Horae'];
+const VERSION = '1.16.1';
 
 // settings 来源标记。仅用于区分「上次写入是否本版本自身」，外部来源（旧版本/其他分发版）会触发一次确认弹窗
 const ENGINE_TAG = 'horae-official';
@@ -419,9 +443,33 @@ function ensureRegexRules() {
     }
 }
 
-/** 获取HTML模板 */
+/**
+ * 获取 HTML 模板。
+ * 目录名解析失败时逐个候选重试，并校验返回内容——避免把 404 页面当成模板注入，
+ * 或静默返回空串导致抽屉界面与顶栏图标都不出现（且没有任何提示）。
+ */
 async function getTemplate(name) {
-    return await renderExtensionTemplateAsync(TEMPLATE_PATH, name);
+    for (const folder of EXTENSION_FOLDER_CANDIDATES) {
+        const base = `${folder}/assets/templates`;
+        try {
+            const html = await renderExtensionTemplateAsync(base, name);
+            const text = String(html ?? '');
+            const isErrorPage = !text.trim()
+                || /Cannot\s+(GET|POST)/i.test(text)
+                || (/<title>\s*Error\s*<\/title>/i.test(text) && /<!DOCTYPE html>/i.test(text));
+            if (!isErrorPage) {
+                if (folder !== EXTENSION_FOLDER) console.warn(`[Horae] 模板目录回退到 ${folder}`);
+                return html;
+            }
+        } catch (err) {
+            console.warn(`[Horae] 模板加载失败（${base}/${name}）:`, err?.message || err);
+        }
+    }
+    console.error(
+        `[Horae] 无法加载模板 "${name}"：已尝试 ${EXTENSION_FOLDER_CANDIDATES.join('、')}。`
+        + '抽屉界面与顶栏图标将不可用——通常是扩展文件夹名与安装来源不一致导致的。',
+    );
+    return '';
 }
 
 function _getDefaultRpgAttrConfig() {
@@ -19729,13 +19777,30 @@ jQuery(async () => {
     const pluginBasePath = `/scripts/extensions/${EXTENSION_FOLDER}`;
     await initI18n(pluginBasePath, settings);
     _i18nReady = true;
+    // 目录名不对时 i18n 会静默 404，界面只剩原始 key，这里留一条可诊断的日志
+    if (t('plugin.name') === 'plugin.name') {
+        console.warn(`[Horae] 语言文件未加载（${pluginBasePath}/locales/），界面文案会显示原始 key。`
+            + ' 请检查扩展文件夹名是否与安装来源一致。');
+    }
     await initPromptDefaults(pluginBasePath, detectEffectiveAiLang(settings));
 
     if (_normalizeRpgSettingsInPlace()) {
         saveSettings();
     }
 
-    $('#extensions-settings-button').after(await getTemplate('drawer'));
+    const drawerTemplate = await getTemplate('drawer');
+    if (drawerTemplate) {
+        $('#extensions-settings-button').after(drawerTemplate);
+    } else {
+        // 明确告诉用户为什么没有界面，而不是静默失败
+        try {
+            globalThis.toastr?.error?.(
+                'Horae 界面加载失败：找不到 drawer 模板。'
+                + '请确认扩展文件夹名与安装来源一致，或在扩展面板重新安装。',
+                'Horae',
+            );
+        } catch { /* toastr 不可用时忽略 */ }
+    }
     applyI18nToDOM(document.getElementById('horae-drawer') || document);
 
     // 在扩展面板中注入顶部图标开关
